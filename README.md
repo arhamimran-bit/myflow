@@ -1,0 +1,143 @@
+<div align="center">
+
+<img src="assets/icon.png" width="96" alt="MyFlow icon">
+
+# MyFlow
+
+**Hold Ctrl + Alt, speak, let go: your words are typed wherever your cursor is.**
+
+Free, private voice dictation for Windows. Runs 100% on your own PC.
+
+[**⬇ Download for Windows**](https://github.com/arhamimran-bit/MyFlow/releases/latest/download/MyFlow-Setup.exe)
+&nbsp;·&nbsp; [All releases](https://github.com/arhamimran-bit/MyFlow/releases)
+
+<img src="docs/pill.png" width="560" alt="MyFlow on-screen pill: listening, live text, transcribing">
+
+</div>
+
+---
+
+## Why MyFlow?
+
+- **Works in every app**: browser, Word, VS Code, Slack, Discord, WhatsApp, email, anywhere you can type.
+- **See your words as you speak.** On NVIDIA GPUs the text appears live in a small pill at the bottom of
+  your screen, and lands in your app the moment you let go.
+- **Accurate**: uses OpenAI's Whisper `large-v3-turbo` speech model, with punctuation and capitals.
+  Verbatim: it types exactly what you said, minus the "um"s.
+- **Private**: your voice never leaves your computer. No account, no cloud, no API key.
+- **Free**: no subscription, no limits. Open source (MIT).
+- **Light**: uses almost no CPU when idle. Your normal shortcuts keep working.
+
+## Install (2 minutes)
+
+1. Download **[MyFlow-Setup.exe](https://github.com/arhamimran-bit/MyFlow/releases/latest/download/MyFlow-Setup.exe)** and run it.
+   No admin rights needed.
+   > Windows may say *"Windows protected your PC"* because MyFlow isn't code-signed (signing costs money).
+   > Click **More info → Run anyway**.
+2. MyFlow starts in the system tray (bottom-right, maybe under the **^** arrow).
+3. The **first start** downloads the speech model, a one-time download:
+   - **PC with an NVIDIA graphics card:** you can dictate after a small download (~0.5 GB, CPU mode).
+     MyFlow then downloads the GPU speed-up (~1.3 GB) and the big model (~1.6 GB) in the background
+     and switches to GPU mode automatically.
+   - **Any other PC:** ~0.5 GB, then it's ready.
+4. You'll get a "Ready" notification. That's it.
+
+Prefer not to install? Grab **MyFlow-Portable.zip** from the [releases page](https://github.com/arhamimran-bit/MyFlow/releases),
+unzip it anywhere and run `MyFlow.exe`.
+
+## How to use
+
+1. Click into any text box.
+2. **Hold Ctrl + Alt.** A pill appears at the bottom of your screen with a **green light**: you're live.
+3. Speak naturally. With an NVIDIA GPU you'll see your words appear as you talk.
+4. **Let go.** The text is typed where your cursor is.
+
+Tips:
+- A very short tap does nothing, so accidental presses are ignored.
+- Pressing any other key while holding Ctrl + Alt (like Ctrl+Alt+Del) cancels dictation, so your shortcuts still work.
+- Text went to the wrong place? Right-click the tray icon → **Re-paste last dictation**, or press **Win + V**
+  (Windows clipboard history).
+- Want it to start with Windows? Right-click the tray icon → **Start with Windows**.
+
+## Settings
+
+Right-click the tray icon → **Settings…** (opens `config.json` in Notepad). Save it, then tray → **Restart**.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `hotkey` | `["ctrl", "alt"]` | Keys to hold. Use `ctrl`, `alt`, `shift`, `win`, or `left …`/`right …` versions, e.g. `["right ctrl"]` or `["ctrl", "win"]` |
+| `language` | `"en"` | Language you speak: `"en"`, `"es"`, `"de"`, `"hi"`, `"ur"`, … or `null` to auto-detect |
+| `vocabulary` | `""` | Names and words to spell right, e.g. `"Supabase, Next.js, Kubernetes"` |
+| `live_preview` | `true` | Show words while you speak (NVIDIA GPUs only) |
+| `model` | `"auto"` | `auto` = `large-v3-turbo` on GPU, `small.en` on CPU. Also: `tiny.en`, `base.en`, `small.en`, `medium.en`, `distil-large-v3`, `large-v3` |
+| `device` | `"auto"` | `auto`, `cuda` (NVIDIA GPU) or `cpu` |
+| `beam_size` | `5` | Higher = slightly more accurate but slower. `1` = fastest |
+| `remove_fillers` | `true` | Remove "um", "uh", "hmm" |
+| `add_trailing_space` | `true` | Add a space after each dictation so sentences chain |
+| `insert_method` | `"paste"` | `paste` (fast; your clipboard is restored) or `type` (types each character; never touches the clipboard) |
+| `restore_clipboard` | `true` | Put your previous clipboard back after pasting |
+| `sounds` | `true` | Soft start/stop sounds |
+| `show_overlay` | `true` | Show the on-screen pill |
+| `min_hold_ms` | `200` | Ignore taps shorter than this |
+| `max_record_seconds` | `300` | Stop automatically after this long |
+| `input_device` | `null` | Part of a microphone's name (e.g. `"Headset"`), or `null` for the Windows default |
+| `keep_mic_open` | `true` | Keeps the mic stream open so dictation starts instantly (Windows shows its mic icon). Audio is only used while you hold the hotkey. `false` = mic opens on demand (~0.3 s slower start) |
+| `check_for_updates` | `true` | Tell you when a new version is out (checks GitHub once a day) |
+
+## Privacy
+
+- Speech recognition runs locally. Audio is processed in memory and never saved or uploaded.
+- MyFlow only connects to the internet to: download the speech model (Hugging Face), download NVIDIA's
+  GPU libraries (PyPI) on NVIDIA PCs, and check GitHub for new versions. All one-way downloads,
+  no personal data sent. You can turn off update checks in settings.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Nothing happens when I hold Ctrl + Alt | Hover the tray icon: is it still loading? Check tray → **Open log** |
+| It doesn't type into one specific app | That app is probably running as Administrator. Windows blocks normal apps from typing into it. Run MyFlow as admin too, or paste with Win + V |
+| Wrong microphone | Set `input_device` in settings, or change the default mic in Windows sound settings |
+| It mishears names or jargon | Add them to `vocabulary` |
+| I use a keyboard layout with AltGr (German, Polish, …) | Right Alt acts as Ctrl + Alt there. Set `"hotkey": ["left ctrl", "left alt"]` |
+| Want to reset everything | Quit MyFlow and delete `%LOCALAPPDATA%\MyFlow` |
+
+## For developers
+
+```powershell
+git clone https://github.com/arhamimran-bit/MyFlow.git
+cd MyFlow
+powershell -ExecutionPolicy Bypass -File setup.ps1   # creates .venv, installs dependencies
+.\debug.bat                                          # run with a live log (or start.bat to run in the background)
+```
+
+Requires Windows 10/11 and Python 3.12. Run tests with `.venv\Scripts\python -m pytest tests`.
+
+How it works:
+
+| File | Role |
+|---|---|
+| `myflow/app.py` | Hotkey loop (polls key state every 10 ms, no keyboard hook, so typing never lags), worker, tray |
+| `myflow/live.py` | Live transcription: re-transcribes the unfinished audio every 0.5 s, finalizes sentences at pauses |
+| `myflow/stt.py` | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) model loading (GPU with CPU fallback), text cleanup |
+| `myflow/gpu.py` | Downloads NVIDIA cuBLAS/cuDNN from PyPI on first run (keeps the installer small) |
+| `myflow/overlay.py` | The on-screen pill (Pillow + per-pixel-alpha layered window; never takes focus) |
+| `myflow/audio.py`, `clipboard.py`, `winkeys.py` | Microphone, clipboard save/restore, SendInput |
+| `packaging/` | PyInstaller spec, Inno Setup installer, icon |
+
+Releases are built by GitHub Actions: bump `__version__` in `myflow/__init__.py`, add a
+`CHANGELOG.md` entry, and push a tag `vX.Y.Z`.
+
+Contributions welcome. Open an issue first for big changes.
+
+## Credits
+
+[OpenAI Whisper](https://github.com/openai/whisper) ·
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper) / [CTranslate2](https://github.com/OpenNMT/CTranslate2) ·
+[Silero VAD](https://github.com/snakers4/silero-vad) · [pystray](https://github.com/moses-palmer/pystray)
+
+MyFlow is an independent open-source project and is not affiliated with any commercial dictation product.
+
+## License
+
+[MIT](LICENSE)

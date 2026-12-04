@@ -1,0 +1,18 @@
+# Private / personal - never publish
+memory.md
+CLAUDE.md
+.claude/
+config.json
+*.log
+*.log.*
+
+# Local environments and generated files
+.venv/
+venv/
+__pycache__/
+*.pyc
+models/
+build/
+dist/
+installer_out/
+.pytest_cache/

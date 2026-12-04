@@ -1,0 +1,9 @@
+# Runtime dependencies (pinned so every build is reproducible).
+# NVIDIA GPU libraries are NOT listed: MyFlow downloads them on first run (see myflow/gpu.py).
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+numpy==2.5.5
+sounddevice==0.5.6
+pystray==0.19.5
+pillow==13.0.0
+pywin32==312
