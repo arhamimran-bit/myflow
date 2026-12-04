@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -23,6 +24,7 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 GPU_DEFAULT_MODEL = "large-v3-turbo"
 CPU_DEFAULT_MODEL = "small"
 SAMPLE_RATE = 16000
+_COMPLETE = ".complete"  # marker written after a model finished downloading
 
 _FILLERS = re.compile(r"(?i)(?<![\w'])(?:u+m+|u+h+|e+r+m+|u+h+m+|h+m+|mm+)(?![\w'])[,.]?\s*")
 
@@ -50,16 +52,31 @@ def clean_text(text: str, cfg: dict) -> str:
     return text
 
 
+def _model_dir(name: str) -> Path:
+    return MODELS_DIR / name.replace("/", "--").replace("\\", "--").replace(":", "")
+
+
 def _model_cached(name: str) -> bool:
+    if os.path.isdir(name):
+        return True
+    return (_model_dir(name) / _COMPLETE).is_file() and (_model_dir(name) / "model.bin").is_file()
+
+
+def _model_path(name: str) -> str:
+    """Folder holding the model, downloading it first if needed.
+
+    Files are stored as plain files (not the Hugging Face cache's symlinks): Windows can refuse to
+    follow symlinks, e.g. in a process started by an installer, which made the model unloadable.
+    """
     from faster_whisper.utils import download_model
 
     if os.path.isdir(name):
-        return True
-    try:
-        download_model(name, local_files_only=True, cache_dir=str(MODELS_DIR))
-        return True
-    except Exception:
-        return False
+        return name
+    target = _model_dir(name)
+    if not _model_cached(name):
+        download_model(name, output_dir=str(target))
+        (target / _COMPLETE).write_text("ok")
+    return str(target)
 
 
 class Transcriber:
@@ -102,8 +119,8 @@ class Transcriber:
                 self._status(f"Loading speech model '{name}'...")
             else:
                 self._status(f"Downloading speech model '{name}' (one time)...")
-            model = WhisperModel(name, device=device, compute_type=ctype, download_root=str(MODELS_DIR),
-                                 local_files_only=cached, cpu_threads=max(1, (os.cpu_count() or 4) // 2))
+            model = WhisperModel(_model_path(name), device=device, compute_type=ctype,
+                                 cpu_threads=max(1, (os.cpu_count() or 4) // 2))
             segs, _ = model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), beam_size=1,
                                        language=self.cfg.get("language") or None, vad_filter=False)
             list(segs)  # warm-up so the first real dictation is fast
@@ -160,7 +177,9 @@ class Transcriber:
         self._status(msg)
 
     def _fail(self) -> None:
-        self.error = "Could not load a speech model. Check your internet connection, then restart."
+        have_model = any(MODELS_DIR.glob(f"*/{_COMPLETE}"))
+        self.error = ("Could not load the speech model. Restart MyFlow; details are in the log." if have_model
+                      else "Could not download the speech model. Internet is needed once, for the first start.")
         self._status("failed to load")
         self.ready.set()
 

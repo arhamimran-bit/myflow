@@ -8,8 +8,8 @@
 
 Free, private voice dictation for Windows. Runs 100% on your own PC.
 
-[**⬇ Download for Windows**](https://github.com/arhamimran-bit/MyFlow/releases/latest/download/MyFlow-Setup.exe)
-&nbsp;·&nbsp; [All releases](https://github.com/arhamimran-bit/MyFlow/releases)
+[**⬇ Download for Windows**](https://github.com/arhamimran-bit/myflow/releases/latest/download/MyFlow-Setup.exe)
+&nbsp;·&nbsp; [All releases](https://github.com/arhamimran-bit/myflow/releases)
 
 <img src="docs/pill.png" width="560" alt="MyFlow on-screen pill: listening, live text, transcribing">
 
@@ -30,7 +30,7 @@ Free, private voice dictation for Windows. Runs 100% on your own PC.
 
 ## Install (2 minutes)
 
-1. Download **[MyFlow-Setup.exe](https://github.com/arhamimran-bit/MyFlow/releases/latest/download/MyFlow-Setup.exe)** and run it.
+1. Download **[MyFlow-Setup.exe](https://github.com/arhamimran-bit/myflow/releases/latest/download/MyFlow-Setup.exe)** and run it.
    No admin rights needed.
    > Windows may say *"Windows protected your PC"* because MyFlow isn't code-signed (signing costs money).
    > Click **More info → Run anyway**.
@@ -42,7 +42,7 @@ Free, private voice dictation for Windows. Runs 100% on your own PC.
    - **Any other PC:** ~0.5 GB, then it's ready.
 4. You'll get a "Ready" notification. That's it.
 
-Prefer not to install? Grab **MyFlow-Portable.zip** from the [releases page](https://github.com/arhamimran-bit/MyFlow/releases),
+Prefer not to install? Grab **MyFlow-Portable.zip** from the [releases page](https://github.com/arhamimran-bit/myflow/releases),
 unzip it anywhere and run `MyFlow.exe`.
 
 ## How to use
@@ -105,8 +105,8 @@ Right-click the tray icon → **Settings…** (opens `config.json` in Notepad). 
 ## For developers
 
 ```powershell
-git clone https://github.com/arhamimran-bit/MyFlow.git
-cd MyFlow
+git clone https://github.com/arhamimran-bit/myflow.git
+cd myflow
 powershell -ExecutionPolicy Bypass -File setup.ps1   # creates .venv, installs dependencies
 .\debug.bat                                          # run with a live log (or start.bat to run in the background)
 ```
