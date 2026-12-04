@@ -12,7 +12,7 @@ from typing import Callable
 import numpy as np
 
 from myflow import APP_NAME
-from myflow import gpu
+from myflow import gpu, parakeet
 from myflow.paths import MODELS_DIR
 
 log = logging.getLogger(APP_NAME)
@@ -97,6 +97,34 @@ class Transcriber:
         self.error: str | None = None
         self.description = "starting"
         self.on_gpu = False
+        self.engine = "whisper"
+
+    @property
+    def live_capable(self) -> bool:
+        """Fast enough to type while you speak."""
+        return self.engine == "parakeet" or self.on_gpu
+
+    def _wants_parakeet(self) -> bool:
+        name = self.cfg.get("model") or "auto"
+        return name == "parakeet" or (name == "auto" and self.cfg.get("language") == "en")
+
+    def _try_parakeet(self) -> bool:
+        try:
+            t0 = time.time()
+            if not parakeet.is_cached():
+                self._status("Downloading speech model (one time, about 650 MB)...")
+                parakeet.download()
+            self._status("Loading speech model...")
+            model = parakeet.Parakeet()
+            model.words(np.zeros(SAMPLE_RATE, dtype=np.float32))  # warm-up
+        except Exception:
+            log.exception("Could not load Parakeet - falling back to Whisper")
+            return False
+        self.model, self.engine, self.error = model, "parakeet", None
+        self.ready.set()
+        self._status("Parakeet on CPU")
+        log.info("Model ready: %s (%.1fs)", self.description, time.time() - t0)
+        return True
 
     def _status(self, msg: str) -> None:
         self.description = msg
@@ -137,6 +165,10 @@ class Transcriber:
         return True
 
     def load(self) -> None:
+        if self._wants_parakeet() and self._try_parakeet():
+            return
+        if (self.cfg.get("model") or "auto") == "parakeet":
+            self.cfg = dict(self.cfg, model="auto")
         gpu.register_dll_dirs()
         device = self.cfg.get("device") or "auto"
         gpu_name, cpu_name = self._model_names()
@@ -177,7 +209,7 @@ class Transcriber:
         self._status(msg)
 
     def _fail(self) -> None:
-        have_model = any(MODELS_DIR.glob(f"*/{_COMPLETE}"))
+        have_model = parakeet.is_cached() or any(MODELS_DIR.glob(f"*/{_COMPLETE}"))
         self.error = ("Could not load the speech model. Restart MyFlow; details are in the log." if have_model
                       else "Could not download the speech model. Internet is needed once, for the first start.")
         self._status("failed to load")
@@ -197,6 +229,10 @@ class Transcriber:
             model = self.model
         if model is None:
             raise RuntimeError(self.error or "speech model not loaded")
+        if self.engine == "parakeet":
+            found = model.words(audio)
+            text = " ".join(w for _, _, w in found)
+            return ([(found[0][0], found[-1][1], text)] if found else []), found
         segs, _info = model.transcribe(
             audio,
             language=self.cfg.get("language") or None,

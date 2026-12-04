@@ -9,12 +9,14 @@ from ctypes import wintypes
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.GetAsyncKeyState.restype = ctypes.c_short
+user32.GetForegroundWindow.restype = wintypes.HWND
 
 ULONG_PTR = ctypes.c_size_t
 INPUT_KEYBOARD = 1
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
+VK_BACK = 0x08
 VK_CONTROL = 0x11
 VK_V = 0x56
 VK_DUMMY = 0xE8  # unassigned; tapping it stops a lone Alt release from opening app menus
@@ -91,19 +93,25 @@ def _mod_event(vk: int, up: bool) -> tuple[int, int, int]:
     return (vk, 0, flags)
 
 
-def build_held_typing(text: str, down: list[int], keep: set[int]) -> list[tuple[int, int, int]]:
-    """Events that type `text` while modifiers are held: lift them, type, press the ones in `keep` again.
+def build_held_typing(text: str, down: list[int], keep: set[int], backspaces: int = 0) -> list[tuple[int, int, int]]:
+    """Events that edit at the cursor while modifiers are held: lift them, delete `backspaces` characters,
+    type `text`, press the ones in `keep` again.
 
     The dummy taps stop the lifted/re-pressed Alt or Win from opening menus.
     """
     dummy = [(VK_DUMMY, 0, 0), (VK_DUMMY, 0, KEYEVENTF_KEYUP)]
     ordered = [vk for vk in _MODIFIER_ORDER if vk in down]
     events = dummy + [_mod_event(vk, True) for vk in ordered]
+    events += [(VK_BACK, 0, 0), (VK_BACK, 0, KEYEVENTF_KEYUP)] * backspaces
     raw = text.encode("utf-16-le")
     for u in struct.unpack(f"<{len(raw) // 2}H", raw):
         events += [(0, u, KEYEVENTF_UNICODE), (0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
     events += [_mod_event(vk, False) for vk in reversed(ordered) if vk in keep]
     return events + dummy
+
+
+def foreground_window():
+    return user32.GetForegroundWindow()
 
 
 def modifiers_down() -> list[int]:

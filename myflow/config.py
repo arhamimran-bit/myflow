@@ -25,7 +25,7 @@ DEFAULT_CONFIG: dict = {
     "restore_clipboard": True,
     "sounds": True,
     "show_overlay": True,
-    "min_hold_ms": 200,
+    "min_hold_ms": 150,
     "max_record_seconds": 300,
     "input_device": None,
     "keep_mic_open": True,

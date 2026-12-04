@@ -1,5 +1,7 @@
 # Runtime dependencies (pinned so every build is reproducible).
 # NVIDIA GPU libraries are NOT listed: MyFlow downloads them on first run (see myflow/gpu.py).
+onnx-asr[hub]==0.12.0
+onnxruntime==1.32.0
 faster-whisper==1.2.1
 ctranslate2==4.9.1
 numpy==2.5.5

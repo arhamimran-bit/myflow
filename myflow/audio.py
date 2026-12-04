@@ -7,6 +7,7 @@ import struct
 import threading
 import time
 import wave
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +32,9 @@ class Recorder:
         self.cfg = cfg
         self.lock = threading.Lock()
         self.frames: list[np.ndarray] = []
+        # The last ~0.3 s before the hotkey, so a first word spoken early isn't clipped. Never stored.
+        self.preroll: deque[np.ndarray] = deque()
+        self.preroll_len = 0
         self.recording = False
         self.level = 0.0  # RMS of the latest audio block, for the on-screen meter
         self.stream = None
@@ -64,6 +68,12 @@ class Recorder:
             with self.lock:
                 self.frames.append(mono.copy())
             self.first_audio.set()
+        else:
+            with self.lock:
+                self.preroll.append(mono.copy())
+                self.preroll_len += len(mono)
+                while self.preroll and self.preroll_len - len(self.preroll[0]) >= 0.3 * self.rate:
+                    self.preroll_len -= len(self.preroll.popleft())
 
     def _safe_open(self) -> bool:
         try:
@@ -119,7 +129,9 @@ class Recorder:
 
     def start(self) -> None:
         with self.lock:
-            self.frames = []
+            self.frames = list(self.preroll)
+            self.preroll.clear()
+            self.preroll_len = 0
             self.first_audio.clear()
             self.recording = True
         if self.stream is None:

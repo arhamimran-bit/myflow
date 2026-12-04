@@ -107,6 +107,7 @@ class App:
         self._ready_notified = False
         self.jobs: queue.Queue = queue.Queue()
         self.worker_busy = False
+        self.pending = 0        # dictations released but not yet fully typed
         self.live = None        # LiveSession while recording
         self.typed_live = False  # we injected modifier presses during this recording
         self.input_lock = threading.Lock()  # held while we inject keys, so the hotkey loop isn't fooled
@@ -177,34 +178,62 @@ class App:
     # ---- live typing ----
     def _start_live(self) -> None:
         self.live = None
-        if not self.cfg.get("live_typing", True) or not self.transcriber.on_gpu:
-            return  # on CPU it can't keep up: type everything on release
-        if self.worker_busy or not self.jobs.empty():
-            return  # the previous dictation is still being typed; don't interleave
+        if not self.cfg.get("live_typing", True) or not self.transcriber.live_capable:
+            return  # too slow on this PC: type everything on release
         if self.physical is None or not self.physical.all_held(self.groups):
             return  # can't see the real keys (on-screen/remote keyboard): type on release
         try:
-            from myflow.live import LiveSession, WordFormatter
+            from myflow.live import LiveSession
 
-            fmt = WordFormatter(self.cfg.get("remove_fillers", True), self.cfg.get("add_trailing_space", True))
-            self.live = LiveSession(self.transcriber, self.recorder, fmt, self.type_live)
+            self.live = LiveSession(self.transcriber, self.recorder, self.cfg, self.type_live)
         except Exception:
             log.exception("Could not start live typing")
 
-    def type_live(self, text: str) -> bool:
-        """Type at the cursor while the hotkey is held. Returns False if now isn't a good moment."""
-        k = self.k
+    def type_live(self, session, backspaces: int, text: str) -> bool:
+        """Edit at the cursor while the hotkey is held. False if now isn't a good moment."""
         with self.input_lock:
-            if self.phase != self.RECORDING or not self.physical.all_held(self.groups):
+            if session is not self.live or self.phase != self.RECORDING:
                 return False  # released meanwhile: the final step types it
-            down = k.modifiers_down()
-            keep = {vk for vk in down if self.physical.is_down(vk)}
+            if self.pending:
+                return False  # the previous dictation must land first
+            if not self.physical.all_held(self.groups):
+                return False
+            window = self.k.foreground_window()
+            if session.window is not None and window != session.window:
+                session.can_delete = False  # never delete in a different window
+                if backspaces:
+                    return False
+            session.window = window
+            self._inject(backspaces, text)
+        return True
+
+    def _inject(self, backspaces: int, text: str) -> None:
+        """Delete and type in one atomic input, even while modifier keys are held. Needs input_lock."""
+        k = self.k
+        down = k.modifiers_down()
+        keep = {vk for vk in down if self.physical and self.physical.is_down(vk)}
+        if down:
             self.typed_live = True
-            k.send_keys(k.build_held_typing(text, down, keep))
+        k.send_keys(k.build_held_typing(text, down, keep, backspaces))
+        if down:
             time.sleep(0.01)
             # Let go of anything the user released while we were typing, so no key stays stuck.
             k.release_keys([vk for vk in keep if not self.physical.is_down(vk)])
-        return True
+
+    def apply_final(self, backspaces: int, text: str) -> None:
+        """Finish a live dictation. Works even if you're already holding the keys for the next one."""
+        if not backspaces and not text:
+            return
+        can_see_keys = self.physical is not None and self.physical.available
+        deadline = time.monotonic() + 10
+        while not can_see_keys and self.k.any_modifier_down() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        with self.input_lock:
+            self._inject(backspaces, text)
+
+    def _submit(self, audio, session) -> None:
+        self.pending += 1
+        self.jobs.put((audio, session))
 
     def _take_live(self):
         session, self.live = self.live, None
@@ -222,7 +251,8 @@ class App:
         return any(self.k.key_down(vk) for vk in self.hotkey_vks)
 
     def other_keys_down(self) -> set[int]:
-        return {vk for vk in self.other_vks if self.k.key_down(vk)}
+        with self.input_lock:  # don't see the Backspace we're typing as the user's
+            return {vk for vk in self.other_vks if self.k.key_down(vk)}
 
     def poll_loop(self) -> None:
         k = self.k
@@ -263,6 +293,8 @@ class App:
 
                 if self.phase == self.RECORDING:
                     held = time.monotonic() - started
+                    if self.live and (k.key_down(0x01) or k.key_down(0x02)):
+                        self.live.can_delete = False  # a click may have moved the cursor
                     extra = self.other_keys_down() - baseline
                     if extra:
                         # Ctrl+Alt+<something> is a normal shortcut, not dictation.
@@ -277,11 +309,13 @@ class App:
                         if confirmed:
                             self._settle_state()
                     elif not self.hotkey_down():
+                        if confirmed:
+                            time.sleep(0.2)  # people let go a moment before the last word ends
                         audio = self.recorder.stop()
                         self.phase = self.BLOCKED
                         if confirmed:
                             self.sounds.play("stop")
-                            self.jobs.put((audio, self._take_live()))
+                            self._submit(audio, self._take_live())
                             self.set_state("transcribing")
                     elif not confirmed and held >= min_hold and self.recorder.first_audio.is_set():
                         confirmed = True
@@ -293,7 +327,7 @@ class App:
                         self.show_message("Microphone isn't sending audio", "error", 2.5)
                     elif confirmed and held >= max_rec:
                         self.sounds.play("stop")
-                        self.jobs.put((self.recorder.stop(), self._take_live()))
+                        self._submit(self.recorder.stop(), self._take_live())
                         self.phase = self.BLOCKED
                         self.set_state("transcribing")
 
@@ -332,9 +366,11 @@ class App:
                 continue
             self.worker_busy = True
             try:
-                self.set_state("transcribing")
+                if self.phase != self.RECORDING:
+                    self.set_state("transcribing")
                 dur = len(audio) / SAMPLE_RATE
-                if dur < 0.25 or float(abs(audio).max(initial=0)) < 0.002:
+                typed = bool(session and session.screen)
+                if not typed and (dur < 0.25 or float(abs(audio).max(initial=0)) < 0.002):
                     log.info("Skipped: too short or silent (%.2fs)", dur)
                     if session:
                         session.cancel()
@@ -342,13 +378,17 @@ class App:
                     continue
                 t0 = time.monotonic()
                 if session:
-                    rest = session.finish(audio)
+                    back, rest, full = session.finish(audio)
                     log.info("Transcribed %.1fs of audio; finished %.2fs after release", dur, time.monotonic() - t0)
-                    if not session.full_text.strip():
+                    if not full.strip():
                         self.show_message("Didn't catch that", "info")
                         continue
-                    self.last_text = session.full_text
-                    self.insert_rest(rest)
+                    self.last_text = full
+                    if session.window is not None and self.k.foreground_window() != session.window:
+                        from myflow.live import edit_for
+
+                        back, rest = edit_for(session.screen, full, can_delete=False)
+                    self.apply_final(back, rest)
                     continue
                 text = clean_text(self.transcriber.transcribe(audio), self.cfg)
                 log.info("Transcribed %.1fs of audio in %.2fs (%d chars)", dur, time.monotonic() - t0, len(text))
@@ -356,12 +396,16 @@ class App:
                     self.show_message("Didn't catch that", "info")
                     continue
                 self.last_text = text
-                self.insert(text)
+                if self.phase == self.RECORDING and self.physical and self.physical.available:
+                    self.apply_final(0, text)  # you're already holding the keys for the next one
+                else:
+                    self.insert(text)
             except Exception as e:
                 log.exception("Transcription failed")
                 self.show_message("Something went wrong", "error", 2.5)
                 self.notify(f"Transcription failed: {e}")
             finally:
+                self.pending -= 1
                 self.worker_busy = False
                 if self.state != "recording":
                     self._settle_state()
@@ -393,15 +437,6 @@ class App:
             time.sleep(0.45)  # let the target app read the clipboard before restoring
             if clipboard.sequence_number() == seq:
                 clipboard.restore(saved)
-
-    def insert_rest(self, text: str) -> None:
-        """Type the words left over after live typing (typed, not pasted, so it matches the rest)."""
-        if not text:
-            return
-        deadline = time.monotonic() + 10
-        while self.k.any_modifier_down() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.k.type_unicode(text)
 
     def paste_last(self) -> None:
         if self.last_text:
@@ -545,6 +580,7 @@ def selftest(out_path: str) -> int:
     checks = [
         ("numpy", "import numpy as m"), ("ctranslate2", "import ctranslate2 as m"),
         ("faster_whisper", "import faster_whisper as m"), ("onnxruntime", "import onnxruntime as m"),
+        ("onnx_asr", "import onnx_asr as m"),
         ("sounddevice", "import sounddevice as m"), ("pystray", "import pystray as m"),
         ("PIL", "import PIL as m"), ("win32clipboard", "import win32clipboard as m"),
         ("tkinter", "import tkinter as m"), ("av", "import av as m"),
@@ -557,6 +593,28 @@ def selftest(out_path: str) -> int:
         except Exception as e:
             ok = False
             lines.append(f"FAIL {name}: {e!r}")
+    try:
+        from importlib.resources import files
+
+        data = [p.name for p in files("onnx_asr.preprocessors").joinpath("data").iterdir()]
+        assert any(n.endswith(".onnx") or n.endswith(".npz") for n in data), data
+        lines.append("ok   parakeet preprocessor files")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL parakeet preprocessor files: {e!r}")
+    try:
+        import numpy as np
+
+        from myflow import parakeet
+
+        if parakeet.is_cached():  # on a PC that has the model, really run it
+            parakeet.Parakeet().words(np.zeros(16000, np.float32))
+            lines.append("ok   parakeet model runs")
+        else:
+            lines.append("info parakeet model not downloaded - not run")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL parakeet model: {e!r}")
     try:
         from faster_whisper.vad import get_vad_model
 

@@ -3,7 +3,8 @@ import pytest
 
 from myflow import updates
 from myflow.config import DEFAULT_CONFIG
-from myflow.live import WordFormatter, _quietest_point, common_prefix, new_words
+from myflow.live import _quietest_point, common_prefix, edit_for, new_words, render
+from myflow.parakeet import tokens_to_words
 from myflow.stt import clean_text, tidy
 from myflow.winkeys import HOTKEY_VKS, KEYEVENTF_KEYUP, build_held_typing, parse_hotkey
 
@@ -52,14 +53,26 @@ def test_live_helpers():
     assert int(1.2 * sr) <= cut <= int(1.3 * sr)
 
 
-def test_word_formatter_types_incrementally():
-    f = WordFormatter()
-    assert f.add(["um,", "hey,"]) == "Hey,"
-    assert f.add(["i'm", "here."]) == " I'm here."
-    assert f.add(["uh", "it", "works"]) == " It works"
-    assert f.end() == " "
-    assert f.text == "Hey, I'm here. It works"
-    assert WordFormatter().end() == ""
+def test_render():
+    words = ["um,", "hey,", "i'm", "here.", "uh", "it", "works."]
+    assert render(words) == "Hey, I'm here. It works. "
+    assert render(words, final=False) == "Hey, I'm here. It works"  # no punctuation on the last word yet
+    assert render(["Um."]) == ""
+    assert render(["ok"], trailing_space=False) == "ok".capitalize()
+
+
+def test_edit_for_only_rewrites_the_changed_ending():
+    assert edit_for("", "Hello") == (0, "Hello")
+    assert edit_for("I want to be", "I want to build") == (1, "uild")
+    assert edit_for("same", "same") == (0, "")
+    # when deleting isn't safe, only add what comes after
+    assert edit_for("I want to be", "I want to build it", can_delete=False) == (0, "ild it")
+
+
+def test_tokens_to_words():
+    got = tokens_to_words([" U", "m", ",", " he", "y", "."], [0.1, 0.2, 0.3, 0.8, 0.9, 1.0])
+    assert [w for _, _, w in got] == ["Um,", "hey."]
+    assert got[1][0] == 0.8
 
 
 def test_new_words_skips_already_typed():
@@ -73,3 +86,5 @@ def test_held_typing_restores_only_physically_held_keys():
     ev = build_held_typing("a", [0xA2, 0xA4], keep={0xA2})
     mods = [(vk, bool(flags & KEYEVENTF_KEYUP)) for vk, _s, flags in ev if vk in (0xA2, 0xA4)]
     assert mods == [(0xA4, True), (0xA2, True), (0xA2, False)]  # Alt up, Ctrl up, Ctrl down again
+    ev = build_held_typing("b", [], keep=set(), backspaces=2)
+    assert sum(1 for vk, _s, flags in ev if vk == 0x08 and not flags & KEYEVENTF_KEYUP) == 2

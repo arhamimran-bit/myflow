@@ -2,11 +2,15 @@
 
 ## [1.1.0] - 2026-12-04
 
-- **Live typing**: your words are now typed at your cursor while you're still holding Ctrl + Alt
-  (NVIDIA GPUs). Let go and the last few words follow. Typed words are never rewritten or deleted.
-- The on-screen pill is back to the clean light + voice bars, with no text in it.
-- Much quieter start/stop sounds.
-- Fixed: the speech model could fail to load after installing ("check your internet connection").
+- **New speech engine for English**: NVIDIA Parakeet on the CPU. Much faster and lighter, no graphics
+  card needed, one 650 MB download. Whisper is still used for other languages.
+- **Live typing**: words appear at your cursor while you're still holding Ctrl + Alt, and correct
+  themselves as it hears more.
+- Start your next dictation while the previous one is still finishing.
+- Catches the split second before you press and after you let go, so words aren't clipped.
+- The on-screen pill is the clean light + voice bars. Much quieter sounds.
+- Fixed: the speech model could fail to load after installing.
+- New: `how-it-works.md`, a short explanation of how it all works.
 
 ## [1.0.0] - 2026-12-04
 

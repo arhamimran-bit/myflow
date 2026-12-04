@@ -1,12 +1,14 @@
-"""Live typing: words are typed at the cursor while the hotkey is still held.
+"""Live typing: words appear at the cursor while the hotkey is still held.
 
-Every ~0.35 s the recent audio is transcribed. A word is *committed* (typed) once two consecutive
-passes agree on it and it isn't the still-changing last word. Typed words are never taken back, so
-nothing in your document gets deleted. On release one quick pass supplies the remaining words.
+Every fraction of a second the recent audio is transcribed and the new words are typed straight away.
+If a later pass hears them differently, only the changed ending is backspaced and retyped. Once two
+passes agree on older words they are *frozen*: never touched again, and their audio is dropped.
+On release a last pass over the remaining audio fixes up the ending.
 """
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 from typing import TYPE_CHECKING, Callable
@@ -21,11 +23,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(APP_NAME)
 SR = 16000
-STEP_S = 0.3         # how often to transcribe while speaking
-MIN_TAIL_S = 0.6     # don't bother with less audio than this
-PAUSE_S = 0.8        # after this much quiet, the last word is considered finished
-TRIM_AFTER_S = 5.0   # once a finished sentence is older than this window, drop its audio
-MAX_TAIL_S = 10.0    # never let the window grow beyond this (if words were committed)
+STEP_S = 0.35        # new audio needed before the next pass
+MIN_TAIL_S = 0.5     # don't bother with less audio than this
+KEEP_LOOSE = 2       # the last words stay correctable while you keep talking
+PAUSE_S = 0.8        # ...unless you've been quiet this long
+TRIM_AFTER_S = 4.0   # once a finished sentence is older than this window, drop its audio
+MAX_TAIL_S = 10.0    # never let the window grow beyond this (if words are frozen)
 
 Word = tuple[float, float, str]  # start_s, end_s, text (times from the start of the recording)
 
@@ -46,9 +49,9 @@ def common_prefix(a: list[str], b: list[str]) -> int:
 
 
 def new_words(words: list[Word], done: list[str], done_end: float) -> list[Word]:
-    """Words of a hypothesis that come after what has already been typed."""
+    """Words of a hypothesis that come after the frozen ones."""
     fresh = [w for w in words if (w[0] + w[1]) / 2 > done_end - 0.05]
-    # Word timings wobble between passes: drop a repeat of the last typed words.
+    # Word timings wobble between passes: drop a repeat of the last frozen words.
     if fresh and done and fresh[0][0] < done_end + 1.0:
         for n in range(min(5, len(done), len(fresh)), 0, -1):
             if [_norm(w) for w in done[-n:]] == [_norm(w[2]) for w in fresh[:n]]:
@@ -56,31 +59,29 @@ def new_words(words: list[Word], done: list[str], done_end: float) -> list[Word]
     return fresh
 
 
-class WordFormatter:
-    """Turns committed words into the exact text to type (spacing, capitals, no fillers)."""
+def render(words: list[str], remove_fillers: bool = True, final: bool = True, trailing_space: bool = True) -> str:
+    """The exact text for these words. While not final, the last word gets no punctuation yet."""
+    out = ""
+    for word in words:
+        word = word.strip()
+        if not word or (remove_fillers and _FILLER.match(_norm(word))):
+            continue
+        if not out or out[-1] in ".?!":
+            word = word[0].upper() + word[1:]
+        if re.match(r"^i(?=$|[',.?!])", word):
+            word = "I" + word[1:]
+        out += (" " if out else "") + word
+    if not final:
+        return out.rstrip(".,?!;:- ")
+    return out + " " if out and trailing_space else out
 
-    def __init__(self, remove_fillers: bool = True, trailing_space: bool = True):
-        self.remove_fillers = remove_fillers
-        self.trailing_space = trailing_space
-        self.text = ""
 
-    def add(self, words: list[str]) -> str:
-        out = ""
-        for word in words:
-            word = word.strip()
-            if not word or (self.remove_fillers and _FILLER.match(_norm(word))):
-                continue
-            so_far = self.text + out
-            if not so_far or so_far.rstrip()[-1:] in ".?!":
-                word = word[0].upper() + word[1:]
-            if re.match(r"^i(?=$|[',.?!])", word):
-                word = "I" + word[1:]
-            out += (" " if so_far else "") + word
-        self.text += out
-        return out
-
-    def end(self) -> str:
-        return " " if self.text and self.trailing_space else ""
+def edit_for(screen: str, wanted: str, can_delete: bool = True) -> tuple[int, str]:
+    """(backspaces, text to type) that turns what's on screen into `wanted`."""
+    same = len(os.path.commonprefix([screen, wanted]))
+    if same < len(screen) and not can_delete:
+        return 0, wanted[len(screen):]  # not safe to delete: only add what comes after
+    return len(screen) - same, wanted[same:]
 
 
 def _quietest_point(audio: np.ndarray, start_s: float, end_s: float) -> int:
@@ -96,19 +97,22 @@ def _quietest_point(audio: np.ndarray, start_s: float, end_s: float) -> int:
 
 
 class LiveSession:
-    def __init__(self, transcriber: "Transcriber", recorder: "Recorder", formatter: WordFormatter,
-                 type_text: Callable[[str], bool]):
-        """type_text(s) types s at the cursor; returns False if it can't right now."""
+    def __init__(self, transcriber: "Transcriber", recorder: "Recorder", cfg: dict,
+                 apply_edit: Callable[["LiveSession", int, str], bool]):
+        """apply_edit(session, backspaces, text) edits at the cursor; False if it can't right now."""
         self.tr = transcriber
         self.rec = recorder
-        self.fmt = formatter
-        self.type_text = type_text
-        self.done: list[str] = []      # committed words
-        self.done_end = 0.0            # end time of the last committed word
+        self.remove_fillers = cfg.get("remove_fillers", True)
+        self.trailing_space = cfg.get("add_trailing_space", True)
+        self.apply_edit = apply_edit
+        self.screen = ""               # what this session has typed so far
+        self.can_delete = True         # turned off if the cursor may have moved
+        self.window = None             # window we typed into
+        self.frozen: list[str] = []
+        self.frozen_end = 0.0
         self.offset = 0                # audio before this sample is no longer transcribed
-        self.before = ""               # committed text belonging to audio before `offset`
+        self.before = ""               # frozen text belonging to audio before `offset`
         self.prev: list[Word] = []
-        self.unsent = ""               # committed text that couldn't be typed yet
         self.passes = 0
         self._stop = threading.Event()
         self._busy = threading.Lock()
@@ -120,7 +124,7 @@ class LiveSession:
         while not self._stop.is_set():
             audio = self.rec.snapshot()
             if len(audio) - last_len < STEP_S * SR:
-                self._stop.wait(0.05)
+                self._stop.wait(0.03)
                 continue
             last_len = len(audio)
             with self._busy:
@@ -132,65 +136,69 @@ class LiveSession:
                     log.exception("Live transcription pass failed")
                     self._stop.wait(0.5)
 
-    def _hypothesis(self, audio: np.ndarray, fast: bool) -> list[Word]:
+    def _hypothesis(self, audio: np.ndarray) -> list[Word]:
         off = self.offset / SR
-        _segs, words = self.tr.detailed(audio[self.offset:], context=self.before, fast=fast, words=True)
-        return new_words([(a + off, b + off, w) for a, b, w in words], self.done, self.done_end)
+        _segs, words = self.tr.detailed(audio[self.offset:], context=self.before, fast=True, words=True)
+        return new_words([(a + off, b + off, w) for a, b, w in words], self.frozen, self.frozen_end)
 
     def _pass(self, audio: np.ndarray) -> None:
         if len(audio) - self.offset < MIN_TAIL_S * SR:
             return
-        hyp = self._hypothesis(audio, fast=True)
+        hyp = self._hypothesis(audio)
         self.passes += 1
-        prev = new_words(self.prev, self.done, self.done_end)
-        agreed = common_prefix([w[2] for w in prev], [w[2] for w in hyp])
         now = len(audio) / SR
-        if agreed and agreed == len(hyp) and now - hyp[-1][1] < PAUSE_S:
-            agreed -= 1  # the last word (and its punctuation) may still change
-        while agreed and hyp[agreed - 1][1] > now - 0.3:
-            agreed -= 1
-        if agreed and not self._stop.is_set():
-            self._commit(hyp[:agreed])
-        self.prev = hyp[agreed:]
-        self._trim(audio, hyp[agreed:])
 
-    def _commit(self, words: list[Word]) -> None:
-        self.done += [w[2] for w in words]
-        self.done_end = words[-1][1]
-        self.unsent += self.fmt.add([w[2] for w in words])
-        if self.unsent and self.type_text(self.unsent):
-            self.unsent = ""
+        # Freeze older words that two passes agree on.
+        prev = new_words(self.prev, self.frozen, self.frozen_end)
+        agreed = common_prefix([w[2] for w in prev], [w[2] for w in hyp])
+        if not (hyp and now - hyp[-1][1] >= PAUSE_S):
+            agreed = min(agreed, len(hyp) - KEEP_LOOSE)
+        if agreed > 0:
+            self.frozen += [w[2] for w in hyp[:agreed]]
+            self.frozen_end = hyp[agreed - 1][1]
+            hyp = hyp[agreed:]
+        self.prev = hyp
+
+        wanted = render(self.frozen + [w[2] for w in hyp], self.remove_fillers, final=False)
+        # A pass that momentarily hears less than before shouldn't erase text.
+        if wanted and not self.screen.startswith(wanted) and not self._stop.is_set():
+            self._show(wanted)
+        self._trim(audio, hyp)
+
+    def _show(self, wanted: str) -> None:
+        back, text = edit_for(self.screen, wanted, self.can_delete)
+        if (back or text) and self.apply_edit(self, back, text):
+            self.screen = self.screen[:len(self.screen) - back] + text
 
     def _trim(self, audio: np.ndarray, pending: list[Word]) -> None:
-        """Drop already-typed audio from the window so passes stay fast during long dictation."""
+        """Drop already-frozen audio from the window so passes stay quick during long dictation."""
         length = (len(audio) - self.offset) / SR
-        if not self.done or self.done_end <= self.offset / SR:
+        if not self.frozen or self.frozen_end <= self.offset / SR:
             return
-        sentence_done = self.done[-1][-1:] in ".?!"
+        sentence_done = self.frozen[-1][-1:] in ".?!"
         if not (length > MAX_TAIL_S or (sentence_done and length > TRIM_AFTER_S)):
             return
-        nxt = pending[0][0] if pending else self.done_end + 0.2
-        self.offset = _quietest_point(audio, self.done_end - 0.05, max(nxt, self.done_end + 0.06))
-        self.before = " ".join(self.done)[-200:]
+        nxt = pending[0][0] if pending else self.frozen_end + 0.2
+        self.offset = _quietest_point(audio, self.frozen_end - 0.05, max(nxt, self.frozen_end + 0.06))
+        self.before = " ".join(self.frozen)[-200:]
 
     # ---- on release ----
-    def finish(self, audio: np.ndarray) -> str:
-        """Stop and return the text that still has to be typed (including the trailing space)."""
+    def finish(self, audio: np.ndarray) -> tuple[int, str, str]:
+        """Stop, and return (backspaces, text, full_text) that completes the dictation."""
         self._stop.set()
         with self._busy:  # wait for a pass in progress
             pass
         rest: list[Word] = []
         if len(audio) - self.offset >= int(0.2 * SR):
-            rest = self._hypothesis(audio, fast=True)  # speed matters most here
-        text = self.unsent + self.fmt.add([w[2] for w in rest])
-        self.unsent = ""
-        log.info("Live session: %d passes, %d words typed live, %d at release",
-                 self.passes, len(self.done), len(rest))
-        return text + self.fmt.end()
-
-    @property
-    def full_text(self) -> str:
-        return self.fmt.text + self.fmt.end()
+            rest = self._hypothesis(audio)
+        words = self.frozen + [w[2] for w in rest]
+        if not rest:  # keep what was already shown rather than losing it
+            words = self.frozen + [w[2] for w in new_words(self.prev, self.frozen, self.frozen_end)]
+        full = render(words, self.remove_fillers, final=True, trailing_space=self.trailing_space)
+        back, text = edit_for(self.screen, full, self.can_delete)
+        log.info("Live session: %d passes, %d chars typed live; release: -%d +%d chars",
+                 self.passes, len(self.screen), back, len(text))
+        return back, text, full
 
     def cancel(self) -> None:
         self._stop.set()
