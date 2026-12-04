@@ -170,16 +170,17 @@ def _write_tone(path: Path, freqs: list[float], dur: float = 0.06, vol: float = 
 
 
 class Sounds:
-    VERSION = "1"
+    """Very quiet, short 'tick' sounds (a soft cue, not a beep)."""
+    VERSION = "2"
 
     def __init__(self, enabled: bool):
         self.enabled = enabled
         self.files = {n: SOUNDS_DIR / f"{n}-v{self.VERSION}.wav" for n in ("start", "stop", "cancel")}
         try:
             if not all(p.exists() for p in self.files.values()):
-                _write_tone(self.files["start"], [660, 990])
-                _write_tone(self.files["stop"], [990, 660])
-                _write_tone(self.files["cancel"], [440, 330], dur=0.05)
+                _write_tone(self.files["start"], [880], dur=0.035, vol=0.035)
+                _write_tone(self.files["stop"], [660], dur=0.035, vol=0.03)
+                _write_tone(self.files["cancel"], [330], dur=0.04, vol=0.03)
         except Exception:
             log.exception("Could not create sound files")
             self.enabled = False

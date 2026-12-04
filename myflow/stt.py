@@ -170,8 +170,9 @@ class Transcriber:
         prompt = " ".join(p.strip() for p in parts if p and p.strip())
         return prompt or None
 
-    def segments(self, audio: np.ndarray, context: str = "", fast: bool = False) -> list[tuple[float, float, str]]:
-        """Transcribe and return (start_s, end_s, text) segments. fast=True: greedy decoding (live preview)."""
+    def detailed(self, audio: np.ndarray, context: str = "", fast: bool = False, words: bool = False):
+        """Returns (segments, words): [(start_s, end_s, text)], and [(start_s, end_s, word)] if words=True.
+        fast=True uses greedy decoding (live preview)."""
         self.ready.wait()
         with self.lock:
             model = self.model
@@ -185,8 +186,20 @@ class Transcriber:
             vad_parameters={"min_silence_duration_ms": 500},
             condition_on_previous_text=False,
             initial_prompt=self._prompt(context),
+            word_timestamps=words,
         )
-        return [(s.start, s.end, s.text.strip()) for s in segs if s.text.strip()]
+        out_segs, out_words = [], []
+        for s in segs:
+            if s.text.strip():
+                out_segs.append((s.start, s.end, s.text.strip()))
+                for w in (s.words or []):
+                    if w.word.strip():
+                        out_words.append((w.start, w.end, w.word.strip()))
+        return out_segs, out_words
 
-    def transcribe(self, audio: np.ndarray, context: str = "") -> str:
-        return " ".join(t for _, _, t in self.segments(audio, context)).strip()
+    def segments(self, audio: np.ndarray, context: str = "", fast: bool = False) -> list[tuple[float, float, str]]:
+        """Transcribe and return (start_s, end_s, text) segments."""
+        return self.detailed(audio, context, fast)[0]
+
+    def transcribe(self, audio: np.ndarray, context: str = "", fast: bool = False) -> str:
+        return " ".join(t for _, _, t in self.segments(audio, context, fast)).strip()

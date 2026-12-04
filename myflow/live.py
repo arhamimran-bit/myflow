@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(APP_NAME)
 SR = 16000
-STEP_S = 0.5           # how often to refresh while speaking
+STEP_S = 0.35          # how often to refresh while speaking
 MIN_TAIL_S = 0.6       # don't bother transcribing less than this
 COMMIT_GAP_S = 1.0     # only commit segments that ended at least this long before the newest audio
 
@@ -62,6 +62,8 @@ class LiveSession:
         self.tentative = ""
         self.prev_words: list[str] = []
         self.passes = 0
+        self.covered_until = 0
+        self.last_words: list[tuple[float, float, str]] = []
         self._stop = threading.Event()
         self._busy = threading.Lock()
         self._thread = threading.Thread(target=self._loop, name="live", daemon=True)
@@ -97,44 +99,64 @@ class LiveSession:
         if len(tail) < MIN_TAIL_S * SR:
             return
         # Quick greedy pass: only for showing words on screen.
-        segs = self.tr.segments(tail, context=self.committed_text, fast=True)
+        segs, wts = self.tr.detailed(tail, context=self.committed_text, fast=True, words=True)
         self.passes += 1
-        words = " ".join(t for _, _, t in segs).split()
+        words = [w for _, _, w in wts] if wts else " ".join(t for _, _, t in segs).split()
         stable = _common_prefix(self.prev_words, words)
         tail_end = len(tail) / SR
 
-        # Find the last stable segment boundary that is safely in the past (never the last segment).
+        # Find the last finished sentence (word ending in . ? !) that two passes agree on and that
+        # ended at least COMMIT_GAP_S ago. Never the very last word.
         used, boundary = 0, None
-        for i, (start, end, text) in enumerate(segs[:-1]):
-            n = len(text.split())
-            if used + n <= stable and end < tail_end - COMMIT_GAP_S:
-                used += n
-                boundary = (end, segs[i + 1][0])
-            else:
-                break
+        if wts:
+            for i in range(len(wts) - 1):
+                if i + 1 > stable:
+                    break
+                if wts[i][2][-1:] in ".?!" and wts[i][1] < tail_end - COMMIT_GAP_S:
+                    used = i + 1
+                    boundary = (wts[i][1] - 0.05, max(wts[i + 1][0], wts[i][1] + 0.06))
         if boundary is not None:
             # Finished sentence(s): cut at the quietest moment of the pause and transcribe that audio
             # once more at full quality. Whole sentences keep their punctuation and capitals.
-            cut = _quietest_point(tail, boundary[0] - 0.15, boundary[1])
+            cut = _quietest_point(tail, boundary[0], boundary[1])
             piece = self.tr.transcribe(tail[:cut], context=self.committed_text)
             if piece:
                 self.committed.append(piece)
             self.commit_samples += cut
             words = words[used:]
+            off = cut / SR
+            wts = [(a - off, b - off, w) for a, b, w in wts[used:]]
         self.prev_words = words
         self.tentative = " ".join(words)
+        self.last_words = wts              # word timings relative to commit_samples (for a fast finish)
+        self.covered_until = len(audio)    # this pass heard all audio up to here
 
     def finish(self, audio: np.ndarray) -> str:
-        """Stop live passes and return the final text for the full recording."""
+        """Stop live passes and return the final text for the full recording - as fast as possible."""
         self._stop.set()
         with self._busy:  # wait for a pass in progress
             pass
         tail = audio[self.commit_samples:]
-        final_tail = ""
-        if len(tail) >= int(0.2 * SR):
-            final_tail = self.tr.transcribe(tail, context=self.committed_text)
-        log.info("Live session: %d passes, %d committed pieces, final tail %.1fs",
-                 self.passes, len(self.committed), len(tail) / SR)
+        missing = (len(audio) - self.covered_until) / SR
+        wts = self.last_words
+        heard = (self.covered_until - self.commit_samples) / SR  # tail seconds the last live pass heard
+        keep = [i for i, (a, b, w) in enumerate(wts[:-1]) if b < heard - 0.8]
+        if self.passes and missing < 0.35:
+            # The live preview already heard (almost) everything: use it, no waiting.
+            final_tail, how = self.tentative, "live text"
+        elif keep:
+            # Keep the words the live preview is sure about; redo only the last second or so.
+            k = keep[-1]
+            prefix = " ".join(w for _, _, w in wts[:k + 1])
+            cut = _quietest_point(tail, wts[k][1] - 0.05, max(wts[k + 1][0], wts[k][1] + 0.06))
+            rest = self.tr.transcribe(tail[cut:], context=f"{self.committed_text} {prefix}", fast=True)
+            final_tail, how = f"{prefix} {rest}".strip(), f"redo last {len(tail[cut:]) / SR:.1f}s"
+        elif len(tail) >= int(0.2 * SR):
+            final_tail, how = self.tr.transcribe(tail, context=self.committed_text, fast=True), "quick pass"
+        else:
+            final_tail, how = "", "nothing left"
+        log.info("Live session: %d passes, %d committed, tail %.1fs, unheard %.2fs -> %s",
+                 self.passes, len(self.committed), len(tail) / SR, missing, how)
         return " ".join(p for p in (self.committed_text, final_tail) if p).strip()
 
     def cancel(self) -> None:
