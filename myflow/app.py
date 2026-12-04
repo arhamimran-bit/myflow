@@ -108,7 +108,13 @@ class App:
         self.jobs: queue.Queue = queue.Queue()
         self.worker_busy = False
         self.live = None        # LiveSession while recording
-        self.finishing = None   # LiveSession being finalized (its text stays on screen)
+        self.typed_live = False  # we injected modifier presses during this recording
+        self.input_lock = threading.Lock()  # held while we inject keys, so the hotkey loop isn't fooled
+        self.physical = None    # real keyboard state, needed for typing while the hotkey is held
+        if cfg.get("live_typing", True):
+            from myflow.rawkeys import PhysicalKeys
+
+            self.physical = PhysicalKeys()
         self.phase = self.IDLE
         self.state = "loading"  # what the user sees: loading/idle/recording/transcribing/paused/error
         self.paused = False
@@ -168,39 +174,49 @@ class App:
             except Exception:
                 pass
 
-    # ---- live transcription ----
+    # ---- live typing ----
     def _start_live(self) -> None:
         self.live = None
-        if not self.cfg.get("live_preview", True) or not self.transcriber.on_gpu:
-            return  # on CPU it would be too slow to keep up
+        if not self.cfg.get("live_typing", True) or not self.transcriber.on_gpu:
+            return  # on CPU it can't keep up: type everything on release
+        if self.worker_busy or not self.jobs.empty():
+            return  # the previous dictation is still being typed; don't interleave
+        if self.physical is None or not self.physical.all_held(self.groups):
+            return  # can't see the real keys (on-screen/remote keyboard): type on release
         try:
-            from myflow.live import LiveSession
+            from myflow.live import LiveSession, WordFormatter
 
-            self.live = LiveSession(self.transcriber, self.recorder)
+            fmt = WordFormatter(self.cfg.get("remove_fillers", True), self.cfg.get("add_trailing_space", True))
+            self.live = LiveSession(self.transcriber, self.recorder, fmt, self.type_live)
         except Exception:
-            log.exception("Could not start live transcription")
+            log.exception("Could not start live typing")
+
+    def type_live(self, text: str) -> bool:
+        """Type at the cursor while the hotkey is held. Returns False if now isn't a good moment."""
+        k = self.k
+        with self.input_lock:
+            if self.phase != self.RECORDING or not self.physical.all_held(self.groups):
+                return False  # released meanwhile: the final step types it
+            down = k.modifiers_down()
+            keep = {vk for vk in down if self.physical.is_down(vk)}
+            self.typed_live = True
+            k.send_keys(k.build_held_typing(text, down, keep))
+            time.sleep(0.01)
+            # Let go of anything the user released while we were typing, so no key stays stuck.
+            k.release_keys([vk for vk in keep if not self.physical.is_down(vk)])
+        return True
 
     def _take_live(self):
         session, self.live = self.live, None
         return session
 
-    def live_text(self) -> tuple[str, str]:
-        """(final, tentative) text to show on screen."""
-        s = self.live or self.finishing
-        if s is None:
-            return "", ""
-        from myflow.stt import tidy
-
-        rm = self.cfg.get("remove_fillers", True)
-        final = tidy(s.committed_text, rm)
-        tentative = tidy(s.tentative, rm) if s.tentative else ""
-        if final and tentative and final[-1] not in ".!?":
-            tentative = tentative[0].lower() + tentative[1:] if not tentative.startswith("I ") else tentative
-        return final, tentative
-
     # ---- hotkey polling ----
     def hotkey_down(self) -> bool:
-        return all(any(self.k.key_down(vk) for vk in g) for g in self.groups)
+        with self.input_lock:
+            if not all(any(self.k.key_down(vk) for vk in g) for g in self.groups):
+                return False
+            # While typing live we re-press the hotkey in software, so also ask the real keyboard.
+            return self.live is None or self.physical.all_held(self.groups)
 
     def any_hotkey_key_down(self) -> bool:
         return any(self.k.key_down(vk) for vk in self.hotkey_vks)
@@ -289,7 +305,15 @@ class App:
                             k.tap_dummy_key()
                             last_dummy = time.monotonic()
 
+                if self.phase == self.BLOCKED and self.physical and self.physical.available:
+                    # never leave a software-pressed modifier stuck after the real key is up
+                    with self.input_lock:
+                        stuck = [vk for vk in self.hotkey_vks if k.key_down(vk) and not self.physical.is_down(vk)]
+                        if stuck and self.typed_live:
+                            k.release_keys(stuck)
+
                 if self.phase == self.BLOCKED and not self.any_hotkey_key_down():
+                    self.typed_live = False
                     self.phase = self.IDLE
                     confirmed = False
             except Exception:
@@ -318,11 +342,15 @@ class App:
                     continue
                 t0 = time.monotonic()
                 if session:
-                    self.finishing = session
-                    raw = session.finish(audio)
-                else:
-                    raw = self.transcriber.transcribe(audio)
-                text = clean_text(raw, self.cfg)
+                    rest = session.finish(audio)
+                    log.info("Transcribed %.1fs of audio; finished %.2fs after release", dur, time.monotonic() - t0)
+                    if not session.full_text.strip():
+                        self.show_message("Didn't catch that", "info")
+                        continue
+                    self.last_text = session.full_text
+                    self.insert_rest(rest)
+                    continue
+                text = clean_text(self.transcriber.transcribe(audio), self.cfg)
                 log.info("Transcribed %.1fs of audio in %.2fs (%d chars)", dur, time.monotonic() - t0, len(text))
                 if not text.strip():
                     self.show_message("Didn't catch that", "info")
@@ -334,7 +362,6 @@ class App:
                 self.show_message("Something went wrong", "error", 2.5)
                 self.notify(f"Transcription failed: {e}")
             finally:
-                self.finishing = None
                 self.worker_busy = False
                 if self.state != "recording":
                     self._settle_state()
@@ -366,6 +393,15 @@ class App:
             time.sleep(0.45)  # let the target app read the clipboard before restoring
             if clipboard.sequence_number() == seq:
                 clipboard.restore(saved)
+
+    def insert_rest(self, text: str) -> None:
+        """Type the words left over after live typing (typed, not pasted, so it matches the rest)."""
+        if not text:
+            return
+        deadline = time.monotonic() + 10
+        while self.k.any_modifier_down() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.k.type_unicode(text)
 
     def paste_last(self) -> None:
         if self.last_text:

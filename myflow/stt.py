@@ -206,6 +206,8 @@ class Transcriber:
             condition_on_previous_text=False,
             initial_prompt=self._prompt(context),
             word_timestamps=words,
+            # live passes: never re-decode at higher temperatures, which can multiply the time taken
+            **({"temperature": 0.0} if fast else {}),
         )
         out_segs, out_words = [], []
         for s in segs:

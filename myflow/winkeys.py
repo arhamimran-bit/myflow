@@ -12,6 +12,7 @@ user32.GetAsyncKeyState.restype = ctypes.c_short
 
 ULONG_PTR = ctypes.c_size_t
 INPUT_KEYBOARD = 1
+KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 VK_CONTROL = 0x11
@@ -78,6 +79,42 @@ def type_unicode(text: str) -> None:
         time.sleep(0.005)
 
 
+_EXTENDED_VKS = {0xA3, 0xA5, 0x5B, 0x5C}
+# Release Alt/Win before Ctrl/Shift, press them again in the opposite order.
+_MODIFIER_ORDER = (0xA4, 0xA5, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3)
+
+
+def _mod_event(vk: int, up: bool) -> tuple[int, int, int]:
+    flags = KEYEVENTF_KEYUP if up else 0
+    if vk in _EXTENDED_VKS:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    return (vk, 0, flags)
+
+
+def build_held_typing(text: str, down: list[int], keep: set[int]) -> list[tuple[int, int, int]]:
+    """Events that type `text` while modifiers are held: lift them, type, press the ones in `keep` again.
+
+    The dummy taps stop the lifted/re-pressed Alt or Win from opening menus.
+    """
+    dummy = [(VK_DUMMY, 0, 0), (VK_DUMMY, 0, KEYEVENTF_KEYUP)]
+    ordered = [vk for vk in _MODIFIER_ORDER if vk in down]
+    events = dummy + [_mod_event(vk, True) for vk in ordered]
+    raw = text.encode("utf-16-le")
+    for u in struct.unpack(f"<{len(raw) // 2}H", raw):
+        events += [(0, u, KEYEVENTF_UNICODE), (0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]
+    events += [_mod_event(vk, False) for vk in reversed(ordered) if vk in keep]
+    return events + dummy
+
+
+def modifiers_down() -> list[int]:
+    return [vk for vk in _MODIFIER_ORDER if key_down(vk)]
+
+
+def release_keys(vks: list[int]) -> None:
+    if vks:
+        send_keys([(VK_DUMMY, 0, 0), (VK_DUMMY, 0, KEYEVENTF_KEYUP)] + [_mod_event(vk, True) for vk in vks])
+
+
 HOTKEY_VKS = {
     "ctrl": (0xA2, 0xA3), "left ctrl": (0xA2,), "right ctrl": (0xA3,),
     "alt": (0xA4, 0xA5), "left alt": (0xA4,), "right alt": (0xA5,),
@@ -89,7 +126,7 @@ ALT_VKS = (0xA4, 0xA5)
 ALL_MODIFIER_VKS = {0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C}
 # Mouse buttons, IME/reserved codes and our dummy key never count as "another key".
 NON_KEYS = {0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x0A, 0x0B, 0x0E, 0x0F,
-            0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1C, 0x1D, 0x1E, 0x1F, VK_DUMMY, 0xFF}
+            0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1C, 0x1D, 0x1E, 0x1F, VK_DUMMY, 0xE7, 0xFF}  # 0xE7 = VK_PACKET (typed text)
 
 
 def parse_hotkey(spec) -> list[tuple[int, ...]]:

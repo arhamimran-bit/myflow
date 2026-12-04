@@ -11,7 +11,7 @@ Free, private voice dictation for Windows. Runs 100% on your own PC.
 [**⬇ Download for Windows**](https://github.com/arhamimran-bit/myflow/releases/latest/download/MyFlow-Setup.exe)
 &nbsp;·&nbsp; [All releases](https://github.com/arhamimran-bit/myflow/releases)
 
-<img src="docs/pill.png" width="560" alt="MyFlow on-screen pill: listening, live text, transcribing">
+<img src="docs/pill.png" width="560" alt="MyFlow on-screen pill: listening and transcribing">
 
 </div>
 
@@ -20,8 +20,8 @@ Free, private voice dictation for Windows. Runs 100% on your own PC.
 ## Why MyFlow?
 
 - **Works in every app**: browser, Word, VS Code, Slack, Discord, WhatsApp, email, anywhere you can type.
-- **See your words as you speak.** On NVIDIA GPUs the text appears live in a small pill at the bottom of
-  your screen, and lands in your app the moment you let go.
+- **Types while you speak.** On NVIDIA GPUs your words appear at your cursor as you talk, a moment behind
+  your voice. Let go and the last few words follow.
 - **Accurate**: uses OpenAI's Whisper `large-v3-turbo` speech model, with punctuation and capitals.
   Verbatim: it types exactly what you said, minus the "um"s.
 - **Private**: your voice never leaves your computer. No account, no cloud, no API key.
@@ -49,8 +49,8 @@ unzip it anywhere and run `MyFlow.exe`.
 
 1. Click into any text box.
 2. **Hold Ctrl + Alt.** A pill appears at the bottom of your screen with a **green light**: you're live.
-3. Speak naturally. With an NVIDIA GPU you'll see your words appear as you talk.
-4. **Let go.** The text is typed where your cursor is.
+3. Speak naturally. With an NVIDIA GPU the words are typed at your cursor as you talk.
+4. **Let go.** The rest is typed (without an NVIDIA GPU, everything is typed now).
 
 Tips:
 - A very short tap does nothing, so accidental presses are ignored.
@@ -68,7 +68,7 @@ Right-click the tray icon → **Settings…** (opens `config.json` in Notepad). 
 | `hotkey` | `["ctrl", "alt"]` | Keys to hold. Use `ctrl`, `alt`, `shift`, `win`, or `left …`/`right …` versions, e.g. `["right ctrl"]` or `["ctrl", "win"]` |
 | `language` | `"en"` | Language you speak: `"en"`, `"es"`, `"de"`, `"hi"`, `"ur"`, … or `null` to auto-detect |
 | `vocabulary` | `""` | Names and words to spell right, e.g. `"Supabase, Next.js, Kubernetes"` |
-| `live_preview` | `true` | Show words while you speak (NVIDIA GPUs only) |
+| `live_typing` | `true` | Type words while you're still holding the keys (NVIDIA GPUs only) |
 | `model` | `"auto"` | `auto` = `large-v3-turbo` on GPU, `small.en` on CPU. Also: `tiny.en`, `base.en`, `small.en`, `medium.en`, `distil-large-v3`, `large-v3` |
 | `device` | `"auto"` | `auto`, `cuda` (NVIDIA GPU) or `cpu` |
 | `beam_size` | `5` | Higher = slightly more accurate but slower. `1` = fastest |
@@ -97,6 +97,7 @@ Right-click the tray icon → **Settings…** (opens `config.json` in Notepad). 
 |---|---|
 | Nothing happens when I hold Ctrl + Alt | Hover the tray icon: is it still loading? Check tray → **Open log** |
 | It doesn't type into one specific app | That app is probably running as Administrator. Windows blocks normal apps from typing into it. Run MyFlow as admin too, or paste with Win + V |
+| Words come slowly on a laptop | Plug in the charger: on battery the graphics chip runs much slower |
 | Wrong microphone | Set `input_device` in settings, or change the default mic in Windows sound settings |
 | It mishears names or jargon | Add them to `vocabulary` |
 | I use a keyboard layout with AltGr (German, Polish, …) | Right Alt acts as Ctrl + Alt there. Set `"hotkey": ["left ctrl", "left alt"]` |
@@ -118,7 +119,7 @@ How it works:
 | File | Role |
 |---|---|
 | `myflow/app.py` | Hotkey loop (polls key state every 10 ms, no keyboard hook, so typing never lags), worker, tray |
-| `myflow/live.py` | Live transcription: re-transcribes the unfinished audio every 0.5 s, finalizes sentences at pauses |
+| `myflow/live.py`, `rawkeys.py` | Live typing: types a word once two passes agree on it; watches the physical keys through Raw Input |
 | `myflow/stt.py` | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) model loading (GPU with CPU fallback), text cleanup |
 | `myflow/gpu.py` | Downloads NVIDIA cuBLAS/cuDNN from PyPI on first run (keeps the installer small) |
 | `myflow/overlay.py` | The on-screen pill (Pillow + per-pixel-alpha layered window; never takes focus) |

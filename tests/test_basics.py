@@ -3,9 +3,9 @@ import pytest
 
 from myflow import updates
 from myflow.config import DEFAULT_CONFIG
-from myflow.live import _common_prefix, _quietest_point
+from myflow.live import WordFormatter, _quietest_point, common_prefix, new_words
 from myflow.stt import clean_text, tidy
-from myflow.winkeys import HOTKEY_VKS, parse_hotkey
+from myflow.winkeys import HOTKEY_VKS, KEYEVENTF_KEYUP, build_held_typing, parse_hotkey
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -44,9 +44,32 @@ def test_version_compare():
 
 
 def test_live_helpers():
-    assert _common_prefix("Hello, world how".split(), "hello world, now".split()) == 2
+    assert common_prefix("Hello, world how".split(), "hello world, now".split()) == 2
     sr = 16000
     audio = np.ones(sr * 2, dtype=np.float32)
     audio[int(1.2 * sr):int(1.3 * sr)] = 0.0  # a pause at 1.2-1.3 s
     cut = _quietest_point(audio, 1.0, 1.5)
     assert int(1.2 * sr) <= cut <= int(1.3 * sr)
+
+
+def test_word_formatter_types_incrementally():
+    f = WordFormatter()
+    assert f.add(["um,", "hey,"]) == "Hey,"
+    assert f.add(["i'm", "here."]) == " I'm here."
+    assert f.add(["uh", "it", "works"]) == " It works"
+    assert f.end() == " "
+    assert f.text == "Hey, I'm here. It works"
+    assert WordFormatter().end() == ""
+
+
+def test_new_words_skips_already_typed():
+    hyp = [(0.0, 0.4, "Hello"), (0.5, 0.9, "there"), (1.0, 1.4, "friend")]
+    assert new_words(hyp, ["Hello"], 0.4) == hyp[1:]
+    # timing drifted so the typed word shows up after done_end again: still not repeated
+    assert new_words(hyp, ["Hello", "there"], 0.6) == hyp[2:]
+
+
+def test_held_typing_restores_only_physically_held_keys():
+    ev = build_held_typing("a", [0xA2, 0xA4], keep={0xA2})
+    mods = [(vk, bool(flags & KEYEVENTF_KEYUP)) for vk, _s, flags in ev if vk in (0xA2, 0xA4)]
+    assert mods == [(0xA4, True), (0xA2, True), (0xA2, False)]  # Alt up, Ctrl up, Ctrl down again

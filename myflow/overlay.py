@@ -87,14 +87,13 @@ ULW_ALPHA = 2
 PILL_H = 34
 W_RECORDING = 118
 W_WORKING = 70
-W_MAX = 460
+W_MAX = 300
 MARGIN = 22  # room for the glow / shadow around the pill
 SS = 2  # supersampling for anti-aliasing
 PILL_FILL = (10, 10, 12, 238)
 WHITE = (255, 255, 255)
 GREEN = (52, 230, 120)
 FPS = 60
-TEXT_X = 34  # where live text starts inside the pill
 
 
 def _font(size: int) -> ImageFont.ImageFont:
@@ -155,7 +154,6 @@ class Overlay:
         self.level = 0.0
         self.bars = [0.0] * 7
         self.kind, self.text = "", ""
-        self.live = ("", "")  # (final, tentative) words shown while speaking
         self.visible = False
 
     # ---- helpers ----
@@ -163,19 +161,9 @@ class Overlay:
         """logical px -> supersampled bitmap px"""
         return v * self.scale * SS
 
-    def _live_width(self) -> float:
-        final, tent = self.live
-        full = " ".join(p for p in (final, tent) if p)
-        if not full:
-            return 0.0
-        return self.font.getlength(full) / (self.scale * SS) + TEXT_X + 18
-
     def _target_width(self, kind: str, text: str) -> float:
-        if kind in ("recording", "finalizing"):
-            lw = self._live_width()
-            if lw:
-                return min(W_MAX, max(W_RECORDING, lw))
-            return W_RECORDING if kind == "recording" else W_WORKING
+        if kind == "recording":
+            return W_RECORDING
         if kind in ("transcribing", "preparing"):
             return W_WORKING
         tw = self.font.getlength(text) / (self.scale * SS)
@@ -214,21 +202,14 @@ class Overlay:
         if ca > 0.01:
             layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             dc = ImageDraw.Draw(layer)
-            has_live = any(self.live)
-            if self.kind == "finalizing" and not has_live:
-                self.kind = "transcribing"
-            if self.kind in ("recording", "finalizing"):
-                # green "mic is live" light (white once the mic is off and we're finishing up)
+            if self.kind == "recording":
+                # green "mic is live" light, softly breathing
                 gx = x1 + u(17)
-                pulse = 0.5 + 0.5 * math.sin(t * (4.0 if self.kind == "recording" else 7.0))
-                color = GREEN if self.kind == "recording" else WHITE
+                pulse = 0.5 + 0.5 * math.sin(t * 4.0)
                 gr = u(3.6)
                 halo = u(6 + 2.5 * pulse)
-                dc.ellipse((gx - halo, cy - halo, gx + halo, cy + halo), fill=color + (int(55 + 35 * pulse),))
-                dc.ellipse((gx - gr, cy - gr, gx + gr, cy + gr), fill=color + (255,))
-            if self.kind in ("recording", "finalizing") and has_live:
-                self._draw_live_text(layer, x1 + u(TEXT_X), x2 - u(16), cy)
-            elif self.kind == "recording":
+                dc.ellipse((gx - halo, cy - halo, gx + halo, cy + halo), fill=GREEN + (int(55 + 35 * pulse),))
+                dc.ellipse((gx - gr, cy - gr, gx + gr, cy + gr), fill=GREEN + (255,))
                 n = len(self.bars)  # glowing white voice bars
                 bw, gap = u(2.6), u(4.0)
                 total = n * bw + (n - 1) * gap
@@ -266,35 +247,6 @@ class Overlay:
         full.paste(small, ((self.w - wc) // 2, 0))
         return full
 
-    def _draw_live_text(self, layer: Image.Image, left: float, right: float, cy: float) -> None:
-        """Final words in white, tentative words dimmer; if too long, show the end with a left fade."""
-        final, tent = self.live
-        avail = int(right - left)
-        if avail <= 4:
-            return
-        f = self.font
-        gap = f.getlength(" ")
-        wf = f.getlength(final) if final else 0.0
-        wt = f.getlength(tent) if tent else 0.0
-        total = wf + wt + (gap if final and tent else 0.0)
-        x = 0.0 if total <= avail else avail - total
-        h = int(self._u(PILL_H))
-        strip = Image.new("RGBA", (avail, h), (0, 0, 0, 0))
-        ds = ImageDraw.Draw(strip)
-        mid = h / 2
-        if final:
-            ds.text((x, mid), final, font=f, fill=WHITE + (250,), anchor="lm")
-        if tent:
-            ds.text((x + wf + (gap if final else 0), mid), tent, font=f, fill=WHITE + (150,), anchor="lm")
-        if total > avail:  # fade out the beginning
-            fade = int(self._u(26))
-            ramp = Image.linear_gradient("L").rotate(90, expand=True).resize((fade, h))
-            ramp = ramp.transpose(Image.FLIP_LEFT_RIGHT)
-            alpha = strip.getchannel("A")
-            alpha.paste(Image.composite(alpha.crop((0, 0, fade, h)), Image.new("L", (fade, h), 0), ramp), (0, 0))
-            strip.putalpha(alpha)
-        layer.alpha_composite(strip, (int(left), int(cy - mid)))
-
     def _present(self, img: Image.Image) -> None:
         a = np.asarray(img, dtype=np.uint16)
         alpha = a[..., 3]
@@ -328,12 +280,9 @@ class Overlay:
     # ---- animation ----
     def _wanted(self) -> tuple[str, str] | None:
         app = self.app
-        self.live = app.live_text()
         if app.state == "recording":
             return "recording", ""
         if app.state == "transcribing":
-            if any(self.live):
-                return "finalizing", ""
             return ("transcribing" if app.transcriber.ready.is_set() else "preparing"), ""
         return app.current_message()
 
@@ -347,9 +296,8 @@ class Overlay:
                 self.width = PILL_H
                 self.content_a = 0.0
             if (self.kind, self.text) != wanted:
-                smooth = {self.kind, wanted[0]} == {"recording", "finalizing"}
-                if self.kind and self.content_a > 0.2 and not smooth:
-                    self.content_a = 0.2  # quick cross-fade between different states
+                if self.kind and self.content_a > 0.2:
+                    self.content_a = 0.2  # quick cross-fade between states
                 self.kind, self.text = wanted
             target_w = self._target_width(*wanted)
             self.alpha = _approach(self.alpha, 1.0, 0.25)

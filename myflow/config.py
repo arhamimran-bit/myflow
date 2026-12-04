@@ -17,7 +17,7 @@ DEFAULT_CONFIG: dict = {
     "device": "auto",
     "language": "en",
     "beam_size": 5,
-    "live_preview": True,
+    "live_typing": True,
     "vocabulary": "",
     "remove_fillers": True,
     "add_trailing_space": True,

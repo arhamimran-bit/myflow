@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0] - 2026-12-04
+
+- **Live typing**: your words are now typed at your cursor while you're still holding Ctrl + Alt
+  (NVIDIA GPUs). Let go and the last few words follow. Typed words are never rewritten or deleted.
+- The on-screen pill is back to the clean light + voice bars, with no text in it.
+- Much quieter start/stop sounds.
+- Fixed: the speech model could fail to load after installing ("check your internet connection").
+
 ## [1.0.0] - 2026-12-04
 
 First public release.
