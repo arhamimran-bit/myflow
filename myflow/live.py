@@ -59,6 +59,15 @@ def new_words(words: list[Word], done: list[str], done_end: float) -> list[Word]
     return fresh
 
 
+def keep_case(words: list[Word], earlier: str | None) -> list[Word]:
+    """After the audio window is cut mid-sentence the model capitalizes its first word. Use the
+    capitalization that word had before the cut."""
+    if words and earlier and _norm(words[0][2]) == _norm(earlier) and earlier[:1].islower():
+        a, b, w = words[0]
+        return [(a, b, w[:1].lower() + w[1:])] + words[1:]
+    return words
+
+
 def render(words: list[str], remove_fillers: bool = True, final: bool = True, trailing_space: bool = True) -> str:
     """The exact text for these words. While not final, the last word gets no punctuation yet."""
     out = ""
@@ -80,8 +89,24 @@ def edit_for(screen: str, wanted: str, can_delete: bool = True) -> tuple[int, st
     """(backspaces, text to type) that turns what's on screen into `wanted`."""
     same = len(os.path.commonprefix([screen, wanted]))
     if same < len(screen) and not can_delete:
-        return 0, wanted[len(screen):]  # not safe to delete: only add what comes after
+        return 0, _append_only(screen, wanted)
     return len(screen) - same, wanted[same:]
+
+
+def _append_only(screen: str, wanted: str) -> str:
+    """What to add when deleting isn't safe. Matches by words, so a changed comma earlier in the text
+    can't shift things and glue two words together."""
+    have, want = screen.split(), wanted.split()
+    if len(want) < len(have):
+        return ""
+    add = ""
+    if have and not screen.endswith(" ") and want[len(have) - 1].startswith(have[-1]):
+        add = want[len(have) - 1][len(have[-1]):]  # finish a half-typed word
+    if want[len(have):]:
+        add += ("" if not screen or screen.endswith(" ") else " ") + " ".join(want[len(have):])
+    if wanted.endswith(" ") and not (screen + add).endswith(" "):
+        add += " "
+    return add
 
 
 def _quietest_point(audio: np.ndarray, start_s: float, end_s: float) -> int:
@@ -113,6 +138,7 @@ class LiveSession:
         self.offset = 0                # audio before this sample is no longer transcribed
         self.before = ""               # frozen text belonging to audio before `offset`
         self.prev: list[Word] = []
+        self.first_after_cut: str | None = None
         self.passes = 0
         self._stop = threading.Event()
         self._busy = threading.Lock()
@@ -139,7 +165,8 @@ class LiveSession:
     def _hypothesis(self, audio: np.ndarray) -> list[Word]:
         off = self.offset / SR
         _segs, words = self.tr.detailed(audio[self.offset:], context=self.before, fast=True, words=True)
-        return new_words([(a + off, b + off, w) for a, b, w in words], self.frozen, self.frozen_end)
+        found = new_words([(a + off, b + off, w) for a, b, w in words], self.frozen, self.frozen_end)
+        return keep_case(found, self.first_after_cut)
 
     def _pass(self, audio: np.ndarray) -> None:
         if len(audio) - self.offset < MIN_TAIL_S * SR:
@@ -181,6 +208,7 @@ class LiveSession:
         nxt = pending[0][0] if pending else self.frozen_end + 0.2
         self.offset = _quietest_point(audio, self.frozen_end - 0.05, max(nxt, self.frozen_end + 0.06))
         self.before = " ".join(self.frozen)[-200:]
+        self.first_after_cut = pending[0][2] if pending else None
 
     # ---- on release ----
     def finish(self, audio: np.ndarray) -> tuple[int, str, str]:
@@ -196,8 +224,9 @@ class LiveSession:
             words = self.frozen + [w[2] for w in new_words(self.prev, self.frozen, self.frozen_end)]
         full = render(words, self.remove_fillers, final=True, trailing_space=self.trailing_space)
         back, text = edit_for(self.screen, full, self.can_delete)
-        log.info("Live session: %d passes, %d chars typed live; release: -%d +%d chars",
-                 self.passes, len(self.screen), back, len(text))
+        log.info("Live session: %d passes, %d chars typed live; release: -%d +%d chars%s",
+                 self.passes, len(self.screen), back, len(text),
+                 "" if self.can_delete else " (append-only: click or window change)")
         return back, text, full
 
     def cancel(self) -> None:

@@ -3,7 +3,7 @@ import pytest
 
 from myflow import updates
 from myflow.config import DEFAULT_CONFIG
-from myflow.live import _quietest_point, common_prefix, edit_for, new_words, render
+from myflow.live import _quietest_point, common_prefix, edit_for, keep_case, new_words, render
 from myflow.parakeet import tokens_to_words
 from myflow.stt import clean_text, tidy
 from myflow.winkeys import HOTKEY_VKS, KEYEVENTF_KEYUP, build_held_typing, parse_hotkey
@@ -66,7 +66,12 @@ def test_edit_for_only_rewrites_the_changed_ending():
     assert edit_for("I want to be", "I want to build") == (1, "uild")
     assert edit_for("same", "same") == (0, "")
     # when deleting isn't safe, only add what comes after
-    assert edit_for("I want to be", "I want to build it", can_delete=False) == (0, "ild it")
+    assert edit_for("I want to be", "I want to build it", can_delete=False) == (0, " it")
+    assert edit_for("I want to bui", "I want to build it ", can_delete=False) == (0, "ld it ")
+    # a comma that changed earlier must not glue words together
+    assert edit_for("So, I mean, I mean", "So I mean, I mean we can", can_delete=False) == (0, " we can")
+    assert keep_case([(0.0, 0.1, "Something"), (0.2, 0.3, "Else")], "something")[0][2] == "something"
+    assert keep_case([(0.0, 0.1, "Monday")], "Monday")[0][2] == "Monday"
 
 
 def test_tokens_to_words():
