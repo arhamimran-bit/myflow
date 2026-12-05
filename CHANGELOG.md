@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1] - 2026-12-05
+
+- Fixed: the first words of a dictation could be lost, and the start could feel slow, if you pressed
+  Ctrl + Alt a couple of seconds after the previous dictation. MyFlow used to reopen the microphone
+  after every dictation; now it only does that when a mic is plugged in or out or the default changes.
+- Fixed: your settings were ignored if `config.json` had been saved as "UTF-8 with BOM" by an editor.
+
 ## [1.1.0] - 2026-12-04
 
 - **New speech engine for English**: NVIDIA Parakeet on the CPU. Much faster and lighter, no graphics

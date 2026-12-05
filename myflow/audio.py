@@ -20,6 +20,24 @@ log = logging.getLogger(APP_NAME)
 SAMPLE_RATE = 16000
 
 
+def device_signature():
+    """Cheap fingerprint of the Windows microphones: how many there are, and which is the default.
+    Changes when a mic is plugged in or out or the default is switched. None if unavailable."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        winmm = ctypes.windll.winmm
+        winmm.waveInMessage.argtypes = [wintypes.HANDLE, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p]
+        dev, flags = wintypes.DWORD(), wintypes.DWORD()
+        # DRVM_MAPPER_PREFERRED_GET on WAVE_MAPPER: the default recording device
+        if winmm.waveInMessage(wintypes.HANDLE(0xFFFFFFFF), 0x2015, ctypes.byref(dev), ctypes.byref(flags)):
+            return None
+        return winmm.waveInGetNumDevs(), dev.value
+    except Exception:
+        return None
+
+
 class Recorder:
     """Records from the microphone while the hotkey is held.
 
@@ -45,6 +63,8 @@ class Recorder:
         self.stopped_at = 0.0
         self.refresh_pending = False
         self.next_retry = 0.0
+        self.signature = device_signature()
+        self.next_check = 0.0
         if cfg["keep_mic_open"]:
             self._safe_open()
 
@@ -91,7 +111,18 @@ class Recorder:
             return
         now = time.monotonic()
         dead = self.stream is None or (now - self.last_callback > 3 and now - self.opened_at > 3)
-        refresh = self.refresh_pending and now - self.stopped_at > 2
+        refresh = False
+        if self.signature is None:
+            # Can't tell when mics change: re-scan shortly after each dictation (costs ~0.2 s).
+            refresh = self.refresh_pending and now - self.stopped_at > 2
+        elif now >= self.next_check:
+            # Reopening the mic takes a moment in which a dictation would lose its first words,
+            # so only do it when a mic was actually plugged in/out or the default changed.
+            self.next_check = now + 1.0
+            sig = device_signature()
+            if sig is not None and sig != self.signature:
+                log.info("Microphones changed - switching to the current default")
+                refresh = True
         if (dead and now >= self.next_retry) or refresh:
             if dead and self.stream is not None:
                 log.info("Microphone stream stopped delivering audio - reopening")
@@ -102,6 +133,7 @@ class Recorder:
                 sd._initialize()
             except Exception:
                 pass
+            self.signature = device_signature()
             self._safe_open()
 
     def _open(self) -> None:

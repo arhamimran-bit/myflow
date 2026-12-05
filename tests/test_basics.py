@@ -93,3 +93,23 @@ def test_held_typing_restores_only_physically_held_keys():
     assert mods == [(0xA4, True), (0xA2, True), (0xA2, False)]  # Alt up, Ctrl up, Ctrl down again
     ev = build_held_typing("b", [], keep=set(), backspaces=2)
     assert sum(1 for vk, _s, flags in ev if vk == 0x08 and not flags & KEYEVENTF_KEYUP) == 2
+
+
+def test_mic_reopened_only_when_devices_change(monkeypatch):
+    from myflow import audio
+
+    rec = object.__new__(audio.Recorder)
+    rec.__dict__.update(cfg={"keep_mic_open": True}, recording=False, stream=object(), refresh_pending=True,
+                        stopped_at=0.0, next_retry=0.0, next_check=0.0, signature=(1, 0))
+    now = audio.time.monotonic()
+    rec.last_callback = rec.opened_at = now  # stream is alive
+    reopened = []
+    monkeypatch.setattr(rec, "_close", lambda: None, raising=False)
+    monkeypatch.setattr(rec, "_safe_open", lambda: reopened.append(1), raising=False)
+    monkeypatch.setattr(audio, "device_signature", lambda: (1, 0))
+    rec.maintain()
+    assert not reopened  # a finished dictation alone no longer reopens the mic
+    monkeypatch.setattr(audio, "device_signature", lambda: (2, 1))
+    rec.next_check = 0.0
+    rec.maintain()
+    assert reopened and rec.signature == (2, 1)

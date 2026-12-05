@@ -49,7 +49,7 @@ def load_config() -> dict:
     cfg = dict(DEFAULT_CONFIG)
     if CONFIG_PATH.exists():
         try:
-            user = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            user = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
             cfg.update({k: v for k, v in user.items() if k in DEFAULT_CONFIG})
             missing = {k: v for k, v in DEFAULT_CONFIG.items() if k not in user}
             if missing:  # add settings introduced by newer versions, keep the user's values
