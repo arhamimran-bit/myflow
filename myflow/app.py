@@ -176,10 +176,22 @@ class App:
                 pass
 
     # ---- live typing ----
+    def release_only(self, window=None) -> bool:
+        """True if the window's app must only get text once every modifier key is up."""
+        apps = {str(a).lower() for a in self.cfg.get("type_on_release_apps") or []}
+        if not apps:
+            return False
+        try:
+            return self.k.window_process_name(self.k.foreground_window() if window is None else window) in apps
+        except Exception:
+            return False
+
     def _start_live(self) -> None:
         self.live = None
         if not self.cfg.get("live_typing", True) or not self.transcriber.live_capable:
             return  # too slow on this PC: type everything on release
+        if self.release_only():
+            return  # this app would see the typing as shortcuts: type on release
         if self.physical is None or not self.physical.all_held(self.groups):
             return  # can't see the real keys (on-screen/remote keyboard): type on release
         try:
@@ -199,6 +211,8 @@ class App:
             if not self.physical.all_held(self.groups):
                 return False
             window = self.k.foreground_window()
+            if self.release_only(window):
+                return False  # switched to an app that only gets text on release
             if session.window is not None and window != session.window:
                 session.can_delete = False  # never delete in a different window
                 if backspaces:
@@ -225,9 +239,16 @@ class App:
         if not backspaces and not text:
             return
         can_see_keys = self.physical is not None and self.physical.available
+        careful = self.release_only()
         deadline = time.monotonic() + 10
-        while not can_see_keys and self.k.any_modifier_down() and time.monotonic() < deadline:
+        while (careful or not can_see_keys) and self.k.any_modifier_down() and time.monotonic() < deadline:
             time.sleep(0.01)
+        if careful and self.k.any_modifier_down():
+            from myflow import clipboard
+
+            clipboard.set_text(text)  # never type into it while keys are held
+            self.show_message("Copied - press Ctrl+V to paste", "warn", 3)
+            return
         with self.input_lock:
             self._inject(backspaces, text)
 

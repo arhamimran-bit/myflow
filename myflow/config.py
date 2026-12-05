@@ -18,6 +18,9 @@ DEFAULT_CONFIG: dict = {
     "language": "en",
     "beam_size": 5,
     "live_typing": True,
+    # Apps that mistake text typed while Ctrl + Alt is held for shortcuts (Windows 11 Notepad opened
+    # tabs and zoomed). In these, words are typed when you let go instead.
+    "type_on_release_apps": ["notepad.exe"],
     "vocabulary": "",
     "remove_fillers": True,
     "add_trailing_space": True,

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.2] - 2026-12-05
+
+- Fixed: in Windows 11 Notepad, live typing could be mistaken for shortcuts (new tabs opened, text
+  zoomed). In Notepad your words are now typed the moment you let go of Ctrl + Alt. Other apps still
+  type live. You can add more apps to `type_on_release_apps` in `config.json`.
+
 ## [1.1.1] - 2026-12-05
 
 - Fixed: the first words of a dictation could be lost, and the start could feel slow, if you pressed

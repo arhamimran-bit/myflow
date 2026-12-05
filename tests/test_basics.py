@@ -113,3 +113,17 @@ def test_mic_reopened_only_when_devices_change(monkeypatch):
     rec.next_check = 0.0
     rec.maintain()
     assert reopened and rec.signature == (2, 1)
+
+
+def test_release_only_apps():
+    from types import SimpleNamespace
+
+    from myflow.app import App
+
+    k = SimpleNamespace(foreground_window=lambda: 1, window_process_name=lambda w: {1: "notepad.exe", 2: "chrome.exe"}[w])
+    fake = SimpleNamespace(cfg={"type_on_release_apps": ["Notepad.exe"]}, k=k)
+    assert App.release_only(fake) is True
+    assert App.release_only(fake, 2) is False
+    fake.cfg = {"type_on_release_apps": []}
+    assert App.release_only(fake) is False
+    assert DEFAULT_CONFIG["type_on_release_apps"] == ["notepad.exe"]
