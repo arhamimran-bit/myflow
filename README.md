@@ -66,6 +66,7 @@ Right-click the tray icon → **Settings…** (opens `config.json` in Notepad). 
 | `hotkey` | `["ctrl", "alt"]` | Keys to hold. Use `ctrl`, `alt`, `shift`, `win`, or `left …`/`right …` versions, e.g. `["right ctrl"]` or `["ctrl", "win"]` |
 | `language` | `"en"` | Language you speak: `"en"`, `"es"`, `"de"`, `"hi"`, `"ur"`, … or `null` to auto-detect |
 | `vocabulary` | `""` | Whisper only: names and words to spell right, e.g. `"Supabase, Next.js, Kubernetes"` |
+| `custom_words` | `{}` | Your own words and how it misspells them, e.g. `{"Kubernetes": ["Cooper Netties"]}`. Only those exact spellings are replaced |
 | `live_typing` | `true` | Type words while you're still holding the keys |
 | `model` | `"auto"` | `auto` = Parakeet for English, Whisper otherwise. Or a Whisper model: `small.en`, `medium.en`, `large-v3-turbo` (best on NVIDIA cards)… |
 | `device` | `"auto"` | Whisper only: `auto`, `cuda` (NVIDIA GPU) or `cpu` |

@@ -127,3 +127,17 @@ def test_release_only_apps():
     fake.cfg = {"type_on_release_apps": []}
     assert App.release_only(fake) is False
     assert DEFAULT_CONFIG["type_on_release_apps"] == ["notepad.exe"]
+
+
+def test_custom_words_only_exact_misspellings():
+    from myflow.words import WordFixer
+
+    f = WordFixer({"Dietera": ["Ditra", "Titra", "Diterra"]})
+    assert f.fix_text("I built DITRA, and Ditra's site. titra? diterra.") == \
+        "I built Dietera, and Dietera's site. Dietera? Dietera."
+    assert f.fix_text("dietera") == "Dietera"
+    same = "diet Diet dieter Dieters dietary data Data deter Tetra theater Detroit editor Akram Rahim Abraham Imran"
+    assert f.fix_text(same) == same
+    assert not WordFixer({}) and WordFixer({}).fix_text("Ditra") == "Ditra"  # public default: no change
+    assert WordFixer(["MyFlow"]).fix_text("myflow rocks") == "MyFlow rocks"
+    assert DEFAULT_CONFIG["custom_words"] == {}

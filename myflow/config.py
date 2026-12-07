@@ -22,6 +22,8 @@ DEFAULT_CONFIG: dict = {
     # tabs and zoomed). In these, words are typed when you let go instead.
     "type_on_release_apps": ["notepad.exe"],
     "vocabulary": "",
+    # Your own words and the ways the speech model misspells them, e.g. {"Dietera": ["Ditra", "Diterra"]}
+    "custom_words": {},
     "remove_fillers": True,
     "add_trailing_space": True,
     "insert_method": "paste",

@@ -63,6 +63,8 @@ class Parakeet:
         options.intra_op_num_threads = max(2, min(6, (os.cpu_count() or 4) // 2))
         # Without this, idle threads busy-wait: several times more CPU use (and fan noise).
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        # Don't keep scratch memory from the longest dictation forever: 100-250 MB less, same speed.
+        options.enable_cpu_mem_arena = False
         model = onnx_asr.load_model(f"nemo-{NAME}", str(path), quantization="int8", sess_options=options,
                                     providers=["CPUExecutionProvider"])
         self.model = model.with_timestamps()

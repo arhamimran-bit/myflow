@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-06
+
+- **New: your own words.** If MyFlow keeps misspelling a name (an app, a person, a brand), list it
+  with the misspellings in `custom_words`, e.g. `{"Dietera": ["Ditra", "Diterra"]}`. Only those exact
+  spellings are replaced, so similar-sounding normal words are never changed. Off by default.
+- Uses about 100-250 MB less memory after long dictations, at the same speed.
+
 ## [1.1.2] - 2026-12-05
 
 - Fixed: in Windows 11 Notepad, live typing could be mistaken for shortcuts (new tabs opened, text

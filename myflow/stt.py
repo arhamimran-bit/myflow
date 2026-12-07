@@ -14,6 +14,7 @@ import numpy as np
 from myflow import APP_NAME
 from myflow import gpu, parakeet
 from myflow.paths import MODELS_DIR
+from myflow.words import WordFixer
 
 log = logging.getLogger(APP_NAME)
 
@@ -98,6 +99,7 @@ class Transcriber:
         self.description = "starting"
         self.on_gpu = False
         self.engine = "whisper"
+        self.fixer = WordFixer(cfg.get("custom_words"))
 
     @property
     def live_capable(self) -> bool:
@@ -230,7 +232,7 @@ class Transcriber:
         if model is None:
             raise RuntimeError(self.error or "speech model not loaded")
         if self.engine == "parakeet":
-            found = model.words(audio)
+            found = [(a, b, self.fixer.fix_word(w)) for a, b, w in model.words(audio)]
             text = " ".join(w for _, _, w in found)
             return ([(found[0][0], found[-1][1], text)] if found else []), found
         segs, _info = model.transcribe(
@@ -248,10 +250,10 @@ class Transcriber:
         out_segs, out_words = [], []
         for s in segs:
             if s.text.strip():
-                out_segs.append((s.start, s.end, s.text.strip()))
+                out_segs.append((s.start, s.end, self.fixer.fix_text(s.text.strip())))
                 for w in (s.words or []):
                     if w.word.strip():
-                        out_words.append((w.start, w.end, w.word.strip()))
+                        out_words.append((w.start, w.end, self.fixer.fix_word(w.word.strip())))
         return out_segs, out_words
 
     def segments(self, audio: np.ndarray, context: str = "", fast: bool = False) -> list[tuple[float, float, str]]:
