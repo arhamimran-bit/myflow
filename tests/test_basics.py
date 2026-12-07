@@ -141,3 +141,16 @@ def test_custom_words_only_exact_misspellings():
     assert not WordFixer({}) and WordFixer({}).fix_text("Ditra") == "Ditra"  # public default: no change
     assert WordFixer(["MyFlow"]).fix_text("myflow rocks") == "MyFlow rocks"
     assert DEFAULT_CONFIG["custom_words"] == {}
+
+
+def test_gpu_mode_is_opt_in(monkeypatch):
+    from myflow import gpu_ort
+
+    assert DEFAULT_CONFIG["gpu_when_plugged_in"] is False
+    monkeypatch.setattr(gpu_ort.gpu, "nvidia_gpu_present", lambda: True)
+    assert not gpu_ort.wanted(DEFAULT_CONFIG)  # public default: never downloads or uses the GPU build
+    assert gpu_ort.wanted(dict(DEFAULT_CONFIG, gpu_when_plugged_in=True))
+    import onnxruntime  # noqa: F401  (already imported: too late to switch, must refuse)
+
+    assert gpu_ort.activate() is False or gpu_ort.active
+    assert isinstance(gpu_ort.plugged_in(), bool)

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0] - 2026-12-07
+
+- **New, optional: GPU mode** (`gpu_when_plugged_in`, off by default). On PCs with an NVIDIA graphics
+  card, MyFlow can run speech recognition on the card while the laptop is plugged in: 3-6x faster, and
+  it stays fast while the CPU is busy (compiling, many apps). On battery it switches back to the CPU
+  by itself and lets the graphics card power down. Downloads about 4 GB the first time.
+
 ## [1.2.0] - 2026-12-06
 
 - **New: your own words.** If MyFlow keeps misspelling a name (an app, a person, a brand), list it

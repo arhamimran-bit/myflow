@@ -29,6 +29,12 @@ The model was trained on a huge amount of recorded speech. It is shrunk with **i
 It runs through **ONNX Runtime**, an engine for running AI models.
 (Other languages use OpenAI's **Whisper** instead.)
 
+**Optional GPU mode** (`gpu_when_plugged_in`): while the laptop is plugged in, the same model runs on
+an NVIDIA graphics card instead, in full 32-bit precision (int8 runs badly on graphics cards). A
+graphics card does thousands of small calculations at once, so it's 3-6x faster, and the CPU stays free.
+MyFlow checks the power cable every few seconds and swaps models in the background when it changes; on
+battery it releases the card so it can switch off.
+
 ## 4. Typing while you talk
 The model doesn't hear a "live stream". So about 3 times a second MyFlow transcribes the audio so far
 and compares it with what it already typed:

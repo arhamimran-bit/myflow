@@ -55,7 +55,7 @@ def _split_point(audio: np.ndarray) -> int:
 
 
 class Parakeet:
-    def __init__(self, path: Path = MODEL_DIR):
+    def __init__(self, path: Path = MODEL_DIR, gpu: bool = False):
         import onnx_asr
         import onnxruntime as rt
 
@@ -65,8 +65,18 @@ class Parakeet:
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         # Don't keep scratch memory from the longest dictation forever: 100-250 MB less, same speed.
         options.enable_cpu_mem_arena = False
-        model = onnx_asr.load_model(f"nemo-{NAME}", str(path), quantization="int8", sess_options=options,
-                                    providers=["CPUExecutionProvider"])
+        options.log_severity_level = 3  # no harmless warnings on the console
+        if gpu:  # full-precision model: the int8 one mostly falls back to the CPU on graphics cards
+            from myflow import gpu_ort
+
+            model = onnx_asr.load_model(f"nemo-{NAME}", str(gpu_ort.FP32_DIR), sess_options=options,
+                                        providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+            if model.asr._encoder.get_providers()[0] != "CUDAExecutionProvider":
+                raise RuntimeError("the graphics card could not be used")
+        else:
+            model = onnx_asr.load_model(f"nemo-{NAME}", str(path), quantization="int8", sess_options=options,
+                                        providers=["CPUExecutionProvider"])
+        self.gpu = gpu
         self.model = model.with_timestamps()
 
     def _recognize(self, audio: np.ndarray) -> list[Segment]:

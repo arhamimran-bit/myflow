@@ -1,18 +1,20 @@
 """Speech-to-text with faster-whisper, plus text cleanup."""
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import re
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 
 from myflow import APP_NAME
-from myflow import gpu, parakeet
+from myflow import gpu, gpu_ort, parakeet
 from myflow.paths import MODELS_DIR
 from myflow.words import WordFixer
 
@@ -100,6 +102,8 @@ class Transcriber:
         self.on_gpu = False
         self.engine = "whisper"
         self.fixer = WordFixer(cfg.get("custom_words"))
+        self.gpu_failed = False  # GPU mode broke once: stay on the CPU until restart
+        self._switch = threading.Lock()  # one Parakeet model load at a time
 
     @property
     def live_capable(self) -> bool:
@@ -117,16 +121,78 @@ class Transcriber:
                 self._status("Downloading speech model (one time, about 650 MB)...")
                 parakeet.download()
             self._status("Loading speech model...")
-            model = parakeet.Parakeet()
-            model.words(np.zeros(SAMPLE_RATE, dtype=np.float32))  # warm-up
+            model = self._load_parakeet(gpu_ort.active and gpu_ort.plugged_in())
         except Exception:
             log.exception("Could not load Parakeet - falling back to Whisper")
             return False
         self.model, self.engine, self.error = model, "parakeet", None
         self.ready.set()
-        self._status("Parakeet on CPU")
+        self._status(self._parakeet_status(model))
         log.info("Model ready: %s (%.1fs)", self.description, time.time() - t0)
+        if gpu_ort.active:
+            threading.Thread(target=self._power_loop, name="power", daemon=True).start()
         return True
+
+    @staticmethod
+    def _parakeet_status(model) -> str:
+        return "Parakeet on GPU (plugged in)" if model.gpu else "Parakeet on CPU"
+
+    def _load_parakeet(self, use_gpu: bool):
+        """Load and warm up Parakeet on the graphics card or the CPU. GPU problems fall back to the CPU."""
+        with self._switch:
+            if use_gpu and not self.gpu_failed:
+                try:
+                    model = parakeet.Parakeet(gpu=True)
+                    model.words(np.zeros(SAMPLE_RATE, dtype=np.float32))
+                    return model
+                except Exception:
+                    log.exception("Could not use the graphics card - staying on the CPU")
+                    self.gpu_failed = True
+            model = parakeet.Parakeet()
+            model.words(np.zeros(SAMPLE_RATE, dtype=np.float32))  # warm-up
+            return model
+
+    def _power_loop(self) -> None:
+        """GPU mode: graphics card while plugged in, CPU on battery. Switches in the background; the
+        current model keeps working until the new one is ready."""
+        last, steady = None, 0
+        while not self.gpu_failed:
+            time.sleep(3)
+            want = gpu_ort.plugged_in()
+            steady = steady + 1 if want == last else 0
+            last = want
+            if steady < 1 or want == getattr(self.model, "gpu", False):
+                continue  # wait until the power state has been the same for two checks
+            try:
+                t0 = time.time()
+                new = self._load_parakeet(want)
+            except Exception:
+                log.exception("Switching the speech model failed")
+                continue
+            with self.lock:
+                old, self.model = self.model, new
+            self._status(self._parakeet_status(new))
+            log.info("Switched to %s (%.1fs)", self.description, time.time() - t0)
+            if getattr(old, "gpu", False) and not new.gpu:
+                gone = weakref.ref(old)
+                del old
+                for _ in range(100):  # wait until a transcription still using it has finished
+                    gc.collect()
+                    if gone() is None:
+                        gpu_ort.release()  # lets the graphics card power down on battery
+                        break
+                    time.sleep(0.3)
+            else:
+                del old
+
+    def _gpu_download(self) -> None:
+        try:
+            gpu_ort.download(lambda msg: self._status(f"Parakeet on CPU ({msg})"))
+            log.info("GPU mode files ready; used after the next restart")
+            self.notify("GPU mode is ready. Restart MyFlow (tray menu > Restart) to use it.")
+        except Exception:
+            log.exception("GPU mode download failed")
+        self._status(self._parakeet_status(self.model))
 
     def _status(self, msg: str) -> None:
         self.description = msg
@@ -167,8 +233,14 @@ class Transcriber:
         return True
 
     def load(self) -> None:
-        if self._wants_parakeet() and self._try_parakeet():
-            return
+        if self._wants_parakeet():
+            gpu_mode = gpu_ort.wanted(self.cfg)
+            if gpu_mode and gpu_ort.installed():
+                gpu_ort.activate()  # before anything imports onnxruntime
+            if self._try_parakeet():
+                if gpu_mode and not gpu_ort.installed():
+                    threading.Thread(target=self._gpu_download, name="gpu-download", daemon=True).start()
+                return
         if (self.cfg.get("model") or "auto") == "parakeet":
             self.cfg = dict(self.cfg, model="auto")
         gpu.register_dll_dirs()
@@ -232,7 +304,19 @@ class Transcriber:
         if model is None:
             raise RuntimeError(self.error or "speech model not loaded")
         if self.engine == "parakeet":
-            found = [(a, b, self.fixer.fix_word(w)) for a, b, w in model.words(audio)]
+            try:
+                raw = model.words(audio)
+            except Exception:
+                if not getattr(model, "gpu", False):
+                    raise
+                log.exception("The graphics card failed - switching to the CPU")
+                self.gpu_failed = True
+                model = self._load_parakeet(False)
+                with self.lock:
+                    self.model = model
+                self._status(self._parakeet_status(model))
+                raw = model.words(audio)
+            found = [(a, b, self.fixer.fix_word(w)) for a, b, w in raw]
             text = " ".join(w for _, _, w in found)
             return ([(found[0][0], found[-1][1], text)] if found else []), found
         segs, _info = model.transcribe(

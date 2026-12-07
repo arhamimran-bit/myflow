@@ -598,6 +598,22 @@ def single_instance(wait_seconds: float = 0) -> bool:
 def selftest(out_path: str) -> int:
     """Used by the release build to check that the packaged app has everything it needs."""
     lines, ok = [f"MyFlow {__version__}"], True
+    try:  # GPU mode (opt-in, files downloaded later): only informational, never fails the test
+        from myflow import gpu_ort
+
+        if not gpu_ort.installed():
+            gpu_line = "info GPU mode: not installed"
+        elif gpu_ort.activate():  # must happen before onnxruntime is imported below
+            import numpy as np
+
+            from myflow import parakeet
+
+            parakeet.Parakeet(gpu=True).words(np.zeros(16000, np.float32))
+            gpu_line = "info GPU mode: works on the graphics card"
+        else:
+            gpu_line = "info GPU mode: installed but could not be loaded"
+    except Exception as e:
+        gpu_line = f"info GPU mode: {e!r}"
     checks = [
         ("numpy", "import numpy as m"), ("ctranslate2", "import ctranslate2 as m"),
         ("faster_whisper", "import faster_whisper as m"), ("onnxruntime", "import onnxruntime as m"),
@@ -650,6 +666,7 @@ def selftest(out_path: str) -> int:
         lines.append(f"info CUDA devices: {ctranslate2.get_cuda_device_count()}")
     except Exception as e:
         lines.append(f"info CUDA check: {e!r}")
+    lines.append(gpu_line)
     lines.append("PASS" if ok else "FAILED")
     Path(out_path).write_text("\n".join(lines), encoding="utf-8")
     return 0 if ok else 1

@@ -24,6 +24,9 @@ DEFAULT_CONFIG: dict = {
     "vocabulary": "",
     # Your own words and the ways the speech model misspells them, e.g. {"Dietera": ["Ditra", "Diterra"]}
     "custom_words": {},
+    # NVIDIA only: run speech recognition on the graphics card while plugged in (faster, frees the CPU),
+    # on the CPU on battery. Downloads ~4 GB once.
+    "gpu_when_plugged_in": False,
     "remove_fillers": True,
     "add_trailing_space": True,
     "insert_method": "paste",

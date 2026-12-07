@@ -68,6 +68,7 @@ Right-click the tray icon → **Settings…** (opens `config.json` in Notepad). 
 | `vocabulary` | `""` | Whisper only: names and words to spell right, e.g. `"Supabase, Next.js, Kubernetes"` |
 | `custom_words` | `{}` | Your own words and how it misspells them, e.g. `{"Kubernetes": ["Cooper Netties"]}`. Only those exact spellings are replaced |
 | `live_typing` | `true` | Type words while you're still holding the keys |
+| `gpu_when_plugged_in` | `false` | NVIDIA only: run speech recognition on the graphics card while plugged in (3-6x faster, frees the CPU) and on the CPU on battery. Downloads ~4 GB once, then needs a restart |
 | `model` | `"auto"` | `auto` = Parakeet for English, Whisper otherwise. Or a Whisper model: `small.en`, `medium.en`, `large-v3-turbo` (best on NVIDIA cards)… |
 | `device` | `"auto"` | Whisper only: `auto`, `cuda` (NVIDIA GPU) or `cpu` |
 | `beam_size` | `5` | Whisper only: higher = slightly more accurate but slower. `1` = fastest |
