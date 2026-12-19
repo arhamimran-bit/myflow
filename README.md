@@ -57,6 +57,25 @@ Tips:
   (Windows clipboard history).
 - Want it to start with Windows? Right-click the tray icon → **Start with Windows**.
 
+## Update
+
+MyFlow checks GitHub once a day. When a new version is out, you get a notification and the tray menu shows
+**Update available: vX.Y.Z - download**.
+
+1. Click that menu item to open the release page and download **MyFlow-Setup.exe** (or get it from the [releases page](https://github.com/arhamimran-bit/myflow/releases)).
+2. Run it. The installer closes MyFlow for you and installs over the old version.
+3. Your settings and downloaded speech models are kept (they live in `%LOCALAPPDATA%\MyFlow`).
+
+Portable version: download the new **MyFlow-Portable.zip** and replace the old folder.
+
+## Uninstall
+
+Windows **Settings → Apps → Installed apps → MyFlow → Uninstall**.
+It stops MyFlow, removes it from startup, and asks whether to also delete the downloaded speech models and
+settings (can be several GB). Choose **Yes** to remove everything.
+
+Portable version: quit MyFlow from the tray, delete its folder, and delete `%LOCALAPPDATA%\MyFlow`.
+
 ## Settings
 
 Right-click the tray icon → **Settings…** (opens `config.json` in Notepad). Save it, then tray → **Restart**.
